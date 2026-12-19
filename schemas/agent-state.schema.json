@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Centaurion portable state v0.1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "session_id",
+    "harness",
+    "workspace",
+    "memory",
+    "events",
+    "pending_actions",
+    "approvals",
+    "losses"
+  ],
+  "properties": {
+    "version": {
+      "const": "0.1"
+    },
+    "session_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "harness": {
+      "type": "string",
+      "minLength": 1
+    },
+    "workspace": {
+      "type": "object",
+      "required": [
+        "base",
+        "digest"
+      ],
+      "properties": {
+        "base": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40,64}$"
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "memory": {
+      "type": "object"
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "pending_actions": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "approvals": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "losses": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

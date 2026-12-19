@@ -1,0 +1,61 @@
+name: Synthetic portability baseline
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  t01:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12.12'
+      - name: Run T01 and retain evidence
+        shell: bash
+        env:
+          PYTHONOPTIMIZE: '0'
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_CONFIG_NOSYSTEM: '1'
+        run: |
+          set -euo pipefail
+          mkdir -p benchmark-evidence
+          {
+            git rev-parse HEAD
+            git --version
+            python --version
+            uname -sm
+            sha256sum benchmarks/workspace_baseline.py
+          } | tee benchmark-evidence/environment.txt
+          python benchmarks/workspace_baseline.py | tee benchmark-evidence/t01.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("benchmark-evidence/t01.json").read_text())
+          checks = report.get("checks", {})
+          expected = {"base", "staged", "unstaged", "tracked", "untracked", "status"}
+          if (
+              report.get("scenario") != "T01"
+              or report.get("passed") is not True
+              or set(checks) != expected
+              or not all(checks[key] is True for key in expected)
+          ):
+              raise SystemExit("T01 did not report all six expected checks passing")
+          PY
+      - name: Upload synthetic benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: synthetic-t01-evidence
+          path: benchmark-evidence/
+          if-no-files-found: warn
+          retention-days: 14

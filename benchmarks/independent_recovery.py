@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import sqlite3
 import subprocess
 import tempfile
 
@@ -140,7 +141,11 @@ def restore_packet(
     try:
         restore_handoff(**dict(args, destination=replay))
     except JournalDenied as exc:
-        if str(exc) != "Approval or event already consumed" or replay.exists():
+        conflict = exc.__cause__
+        if (not isinstance(conflict, sqlite3.IntegrityError)
+                or getattr(conflict, "sqlite_errorname", "") not in
+                {"SQLITE_CONSTRAINT_PRIMARYKEY", "SQLITE_CONSTRAINT_UNIQUE"}
+                or replay.exists()):
             raise RuntimeError("replay did not show atomic consumption") from exc
     else:
         raise RuntimeError("replay of approved backup was not denied")
@@ -151,7 +156,9 @@ def restore_packet(
         raise RuntimeError("T08 target audit did not record one restore and one denied replay")
     receipt = audit[0]
     authorized = receipt["authorization"] or {}
-    if (receipt["artifact_sha256"] != approved_artifact_sha256
+    if (receipt["approval_id"] != handoff.approval_id
+            or receipt["event_id"] != handoff.event_id
+            or receipt["artifact_sha256"] != approved_artifact_sha256
             or authorized.get("statement_sha256") != approved_statement_sha256
             or authorized.get("signer_key_sha256") != trusted_signer_sha256
             or authorized.get("policy_version") != approved_policy_version

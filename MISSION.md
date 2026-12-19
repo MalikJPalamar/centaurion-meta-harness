@@ -1,0 +1,2 @@
+# Mission
+Build a sovereign headless meta-harness that captures, transfers, validates and restores agent state across machines and execution providers. Preserve identity, goals, decisions, workspace, pending actions, approvals and provenance. Open-source-first control plane; proprietary execution providers are replaceable. Alpha requires 5/10 benchmark scenarios with mandatory alpha security checks; release candidate 9/10 plus all critical gates. No GUI dependencies.

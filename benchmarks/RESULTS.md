@@ -1,0 +1,2 @@
+# Results
+Historical conversation reported T01 local baseline 6/6 checks: base, staged, unstaged, tracked content, untracked content, status. Raw evidence not independently inspected in this repository; rerun required. T02–T10 pending. Verified repository score 0/10 until evidence is committed. Historical provisional local score 1/10. Architecture potential (qualitative, not measured): model independence 4/5, workspace 4/5, transcript 3/5, cognitive continuity 4/5, cross-harness 2/5, sovereignty 3/5, governance 3/5, headless 3/5.

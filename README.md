@@ -12,6 +12,6 @@ Centaurion owns agent state; execution harnesses are replaceable. Target alpha 5
 - L5: Cedar, OPA/Rego, Sigstore, in-toto, append-only audit, OpenTelemetry; LangSmith optional.
 
 ## Evidence
-Prior conversation reported a 6/6 local Git restoration baseline; reproduce with retained logs before granting verified benchmark credit. No live cross-machine integration established.
+The synthetic Alpha benchmark is **5/10 (50%)**. The [retained 2026-12-19 scorecard](benchmarks/evidence/2026-12-19-alpha-50.md) links exact tested revisions, CI results and fixture limits. Live native harness handoff and self-hosted DeltaDB recovery have not been verified.
 
 See [Mission](MISSION.md), [PRD](PRD.md), [Agent instructions](AGENTS.md), [Provenance](docs/PROVENANCE.md), [Benchmark](benchmarks/ACCEPTANCE-CRITERIA.md). Public repository: synthetic fixtures only; never commit secrets or real transcripts.

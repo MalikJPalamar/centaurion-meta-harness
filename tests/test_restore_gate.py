@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from centaurion.policy_gate import PolicyDecision, RestoreApproval, RestoreRequest
-from centaurion.replay_journal import JournalDenied, initialize_journal
+from centaurion.replay_journal import JournalDenied, initialize_journal, read_audit
 from centaurion.restore_gate import RestoreDenied, restore_handoff
 from centaurion.workspace_fixture import capture
 
@@ -25,7 +25,7 @@ class RestoreGateContractTest(unittest.TestCase):
         digest = sha256(self.bytes).hexdigest()
         req = RestoreRequest("fixture", "restore", "synthetic", digest, "fixture-event")
         self.gate = Mock()
-        self.gate.evaluate.return_value = PolicyDecision(True, "allow")
+        self.gate.evaluate.return_value = PolicyDecision(True, "allow", "c" * 64, {"cedar": "allow", "opa": "allow"})
         self.dest = home / "restored"
         self.journal = home / "private.sqlite"
         initialize_journal(self.journal)
@@ -49,6 +49,7 @@ class RestoreGateContractTest(unittest.TestCase):
             context=kwargs["expected"],
             artifact_bytes=self.bytes,
             artifact_sha256=sha256(self.bytes).hexdigest(),
+            statement_sha256="d" * 64,
         )
 
     def test_allowed_then_replay_later_denied(self):
@@ -60,6 +61,12 @@ class RestoreGateContractTest(unittest.TestCase):
             with self.assertRaises(JournalDenied):
                 restore_handoff(**dict(self.params, destination=second))
             self.assertFalse(second.exists())
+        history = read_audit(self.journal)
+        self.assertEqual([x["stage"] for x in history],
+                         ["authorized_dispatch", "restore_verified", "reservation_denied"])
+        self.assertEqual(history[0]["approval_id"], "fixture-approval")
+        self.assertEqual(history[0]["authorization"]["statement_sha256"], "d" * 64)
+        self.assertEqual(read_audit(self.journal, after=1, limit=1), history[1:2])
 
     def test_denial_creates_no_workspace_and_consumes_nothing(self):
         with patch("centaurion.restore_gate.verify_handoff", side_effect=self.verify):
@@ -67,7 +74,7 @@ class RestoreGateContractTest(unittest.TestCase):
             with self.assertRaises(RestoreDenied):
                 restore_handoff(**self.params)
             self.assertFalse(self.dest.exists())
-            self.gate.evaluate.return_value = PolicyDecision(True, "allow")
+            self.gate.evaluate.return_value = PolicyDecision(True, "allow", "c" * 64, {"cedar": "allow", "opa": "allow"})
             restore_handoff(**self.params)
 
     def test_signature_failure_reaches_neither_policy_nor_restore(self):
@@ -94,6 +101,31 @@ class RestoreGateContractTest(unittest.TestCase):
             with self.assertRaises(JournalDenied):
                 restore_handoff(**self.params)
         self.assertFalse(self.dest.exists())
+
+    def test_incomplete_engine_evidence_never_dispatches(self):
+        with patch("centaurion.restore_gate.verify_handoff", side_effect=self.verify):
+            self.gate.evaluate.return_value = PolicyDecision(True, "allow", "c" * 64)
+            with self.assertRaises(RestoreDenied):
+                restore_handoff(**self.params)
+        self.assertFalse(self.dest.exists())
+        self.assertEqual([r["stage"] for r in read_audit(self.journal)], ["policy_denied"])
+
+    def test_no_audit_database_fails_closed_before_dispatch(self):
+        with patch("centaurion.restore_gate.verify_handoff", side_effect=self.verify):
+            with self.assertRaises(JournalDenied):
+                restore_handoff(**dict(self.params, journal=self.journal.with_name("missing.sqlite")))
+        self.assertFalse(self.dest.exists())
+
+    def test_missed_terminal_write_is_unknown_and_cannot_replay(self):
+        with patch("centaurion.restore_gate.verify_handoff", side_effect=self.verify):
+            with patch("centaurion.restore_gate.record_outcome", side_effect=JournalDenied("test stop")):
+                with self.assertRaises(JournalDenied):
+                    restore_handoff(**self.params)
+            self.assertTrue(self.dest.exists())
+            self.assertEqual([x["stage"] for x in read_audit(self.journal)], ["authorized_dispatch"])
+            with self.assertRaises(JournalDenied):
+                restore_handoff(**dict(self.params, destination=self.dest.with_name("retry")))
+        self.assertFalse(self.dest.with_name("retry").exists())
 
 
 if __name__ == "__main__":

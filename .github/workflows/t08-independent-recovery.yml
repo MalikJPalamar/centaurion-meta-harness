@@ -1,0 +1,151 @@
+name: T08 independent offline recovery
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/t08-independent-recovery.yml'
+      - 'benchmarks/independent_recovery.py'
+      - 'centaurion/**'
+      - 'policies/**'
+      - 'schemas/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      source_boot: ${{ steps.capture.outputs.source_boot_sha256 }}
+      artifact_sha: ${{ steps.capture.outputs.artifact_sha256 }}
+      statement_sha: ${{ steps.capture.outputs.statement_sha256 }}
+      signer_sha: ${{ steps.capture.outputs.signer_sha256 }}
+      policy_version: ${{ steps.capture.outputs.policy_version }}
+      fixture_id: ${{ steps.capture.outputs.fixture_id }}
+    steps:
+      - name: Fetch and verify exact public source revision
+        shell: bash
+        env:
+          SOURCE_BRANCH: ${{ github.event.pull_request.head.ref || github.ref_name }}
+          EXPECTED_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_CONFIG_NOSYSTEM: '1'
+        run: |
+          set -euo pipefail
+          git clone --depth=1 --no-tags --single-branch --branch "$SOURCE_BRANCH" -- https://github.com/MalikJPalamar/centaurion-meta-harness.git checkout-src
+          test "$(git -C checkout-src rev-parse HEAD)" = "$EXPECTED_REVISION"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12.12'
+      - name: Capture reviewed synthetic data and separate trust receipt
+        id: capture
+        shell: bash
+        working-directory: checkout-src
+        run: |
+          set -euo pipefail
+          c="$RUNNER_TEMP/cosign"
+          curl -fsSL --proto '=https' --proto-redir '=https' \
+            https://github.com/sigstore/cosign/releases/download/v3.1.7/cosign-linux-amd64 -o "$c"
+          printf '%s  %s\n' 51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe "$c" | sha256sum -c -
+          chmod 700 "$c"
+          export SOURCE_RECEIPT="$RUNNER_TEMP/t08-source.json"
+          python -m benchmarks.independent_recovery capture --packet "$RUNNER_TEMP/t08-backup" \
+            --cosign "$c" --fixture-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" | tee "$SOURCE_RECEIPT"
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          from pathlib import Path
+          o = json.loads(Path(os.environ["SOURCE_RECEIPT"]).read_text())
+          for k in ("source_boot_sha256", "artifact_sha256", "statement_sha256",
+                    "signer_sha256", "policy_version", "fixture_id"):
+              print(f"{k}={o[k]}")
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: synthetic-t08-portable-backup
+          path: ${{ runner.temp }}/t08-backup/
+          if-no-files-found: error
+          retention-days: 7
+
+  recover:
+    needs: capture
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Fetch and verify exact public source revision
+        shell: bash
+        env:
+          SOURCE_BRANCH: ${{ github.event.pull_request.head.ref || github.ref_name }}
+          EXPECTED_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_CONFIG_NOSYSTEM: '1'
+        run: |
+          set -euo pipefail
+          git clone --depth=1 --no-tags --single-branch --branch "$SOURCE_BRANCH" -- https://github.com/MalikJPalamar/centaurion-meta-harness.git checkout-src
+          test "$(git -C checkout-src rev-parse HEAD)" = "$EXPECTED_REVISION"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: synthetic-t08-portable-backup
+          path: ${{ runner.temp }}/t08-input
+      - name: Pre-stage pinned tools and record exact revisions
+        shell: bash
+        working-directory: checkout-src
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/t08-tools"
+          mkdir -p "$d" "$RUNNER_TEMP/t08-evidence"
+          curl -fsSL --proto '=https' --proto-redir '=https' \
+            https://github.com/sigstore/cosign/releases/download/v3.1.7/cosign-linux-amd64 -o "$d/cosign"
+          curl -fsSL --proto '=https' --proto-redir '=https' \
+            https://github.com/open-policy-agent/opa/releases/download/v1.11.0/opa_linux_amd64_static -o "$d/opa"
+          printf '%s  %s\n' 51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe "$d/cosign" \
+            53451e1d1362dbb11d6703c159b05de5cd18278fa4aee0b75a0b9590d573fd0a "$d/opa" | sha256sum -c -
+          chmod 700 "$d/cosign" "$d/opa"
+          rustup toolchain install 1.94.0 --profile minimal
+          cargo +1.94.0 install --locked --version 4.14.1 --root "$d" cedar-policy-cli
+          {
+            git rev-parse HEAD
+            git --version
+            python --version
+            "$d/cosign" version --json
+            "$d/opa" version
+            "$d/bin/cedar" --version
+          } | tee "$RUNNER_TEMP/t08-evidence/environment.txt"
+      - name: Restore as an unprivileged user in a networkless namespace
+        shell: bash
+        working-directory: checkout-src
+        env:
+          FIXTURE_ID: ${{ needs.capture.outputs.fixture_id }}
+          SOURCE_BOOT: ${{ needs.capture.outputs.source_boot }}
+          APPROVED_ARTIFACT: ${{ needs.capture.outputs.artifact_sha }}
+          APPROVED_STATEMENT: ${{ needs.capture.outputs.statement_sha }}
+          TRUSTED_SIGNER: ${{ needs.capture.outputs.signer_sha }}
+          APPROVED_POLICY: ${{ needs.capture.outputs.policy_version }}
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/t08-tools"
+          mkdir -m 700 "$RUNNER_TEMP/t08-empty-home"
+          host_namespace="$(stat -Lc '%i' /proc/self/ns/net)"
+          sudo -n unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- \
+            /usr/bin/env -i HOME="$RUNNER_TEMP/t08-empty-home" PATH=/usr/local/bin:/usr/bin:/bin \
+            "$(command -v python)" -m benchmarks.independent_recovery recover \
+            --packet "$RUNNER_TEMP/t08-input" --recovery "$RUNNER_TEMP/t08-restore" \
+            --cosign "$d/cosign" --cedar "$d/bin/cedar" --opa "$d/opa" \
+            --fixture-id "$FIXTURE_ID" --source-boot-sha256 "$SOURCE_BOOT" --host-netns "$host_namespace" \
+            --approved-artifact-sha256 "$APPROVED_ARTIFACT" --approved-statement-sha256 "$APPROVED_STATEMENT" \
+            --trusted-signer-sha256 "$TRUSTED_SIGNER" --approved-policy-version "$APPROVED_POLICY" \
+            | tee "$RUNNER_TEMP/t08-evidence/recovery.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: synthetic-t08-recovery-evidence
+          path: ${{ runner.temp }}/t08-evidence/
+          if-no-files-found: warn
+          retention-days: 14

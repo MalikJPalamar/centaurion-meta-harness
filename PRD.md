@@ -1,0 +1,5 @@
+# PRD v0.1
+## Requirements
+R1 CLI/API only: discover, capture, validate, export, restore, resume, policy evaluate, audit verify, backup and benchmark. R2 versioned canonical JSON schema with IDs, transcript events, tool results, memory, checkpoints, pending actions, Git base/index/worktree/untracked files, environment, approval records, hashes and loss reports. R3 adapters Claude Code, Codex, Google; evaluate DeepSeek and Microsoft Freehand identity and interfaces. R4 self-hosted DeltaDB feasibility gate, Git fallback. R5 LangGraph durable checkpoints and PostgreSQL memory; LangChain model adapters. R6 R2 encrypted artifacts/backups plus independent copy. R7 Cedar authorization and OPA/Rego governance, fail closed, approval binding and replay prevention. R8 signed in-toto attestations, audit chain, OpenTelemetry. R9 reproducible synthetic tests and CI; no real user data. R10 explicit capability negotiation, unsupported fields and schema migration.
+## Release
+Alpha 5/10 with local integrity, deny-by-default and no secret leakage. Prototype 8/10. RC 9/10 with T01,T06,T07,T08,T09 mandatory, real two-machine evidence. Full 10/10. No score for unexecuted tests.

@@ -1,0 +1,72 @@
+name: Synthetic portability baseline
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  t01:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Clone public source with its native Git object format
+        shell: bash
+        env:
+          SOURCE_BRANCH: ${{ github.event.pull_request.head.ref || github.ref_name }}
+          EXPECTED_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_CONFIG_NOSYSTEM: '1'
+        run: |
+          set -euo pipefail
+          git clone --depth=1 --no-tags --single-branch --branch "$SOURCE_BRANCH" -- https://github.com/MalikJPalamar/centaurion-meta-harness.git checkout-src
+          test "$(git -C checkout-src rev-parse HEAD)" = "$EXPECTED_REVISION"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12.12'
+      - name: Run T01 and retain evidence
+        working-directory: checkout-src
+        shell: bash
+        env:
+          PYTHONOPTIMIZE: '0'
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_CONFIG_NOSYSTEM: '1'
+        run: |
+          set -euo pipefail
+          mkdir -p benchmark-evidence
+          {
+            git rev-parse HEAD
+            git --version
+            python --version
+            uname -sm
+            sha256sum benchmarks/workspace_baseline.py
+          } | tee benchmark-evidence/environment.txt
+          python benchmarks/workspace_baseline.py | tee benchmark-evidence/t01.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("benchmark-evidence/t01.json").read_text())
+          checks = report.get("checks", {})
+          expected = {"base", "staged", "unstaged", "tracked", "untracked", "status"}
+          if (
+              report.get("scenario") != "T01"
+              or report.get("passed") is not True
+              or set(checks) != expected
+              or not all(checks[key] is True for key in expected)
+          ):
+              raise SystemExit("T01 did not report all six expected checks passing")
+          PY
+      - name: Upload synthetic benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: synthetic-t01-evidence
+          path: checkout-src/benchmark-evidence/
+          if-no-files-found: warn
+          retention-days: 14

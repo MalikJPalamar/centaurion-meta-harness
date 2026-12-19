@@ -1,2 +1,5 @@
 # Results
-Historical conversation reported T01 local baseline 6/6 checks: base, staged, unstaged, tracked content, untracked content, status. Raw evidence not independently inspected in this repository; rerun required. T02–T10 pending. Verified repository score 0/10 until evidence is committed. Historical provisional local score 1/10. Architecture potential (qualitative, not measured): model independence 4/5, workspace 4/5, transcript 3/5, cognitive continuity 4/5, cross-harness 2/5, sovereignty 3/5, governance 3/5, headless 3/5.
+
+- **T01 (local synthetic workspace restoration): 6/6 checks passed.** See the [2026-12-19 local evidence](evidence/2026-12-19-t01-local.md): Git base, staged patch, unstaged patch, tracked bytes, untracked bytes and status match.
+- GitHub Actions reproduces the same fixture in an isolated Linux runner. Consult the run for its result; the existence of the workflow is not a pass.
+- T02–T10 remain pending. The local fixture validates one scenario, not the 5/10 alpha or the required security gates. Qualitative architectural potential is not measured benchmark credit.

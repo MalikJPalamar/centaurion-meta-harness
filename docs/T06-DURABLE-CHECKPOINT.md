@@ -22,7 +22,10 @@ connection string. It initializes its own temporary disk cluster and grants trus
 owner-controlled Unix socket directory (0700); TCP is disabled and rejected. The script stops its own
 server and removes its temporary files. Complete dependency versions and the install report with wheel
 digests are retained by the dedicated GitHub Actions workflow alongside source/commit metadata and
-the JSON result; top-level dependency versions are pinned.
+the JSON result. CI also constrains every installed distribution to the tested Linux x86_64/Python 3.12
+lock and fails on any inventory drift. For the same Linux environment, add
+-c requirements-t06-linux-py312.lock to the local pip command. The lock pins versions, not wheel
+hashes; the separate installation report retains those for each run.
 
 ## What this proves, and what it does not
 

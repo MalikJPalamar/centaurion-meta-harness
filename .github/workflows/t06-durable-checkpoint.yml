@@ -6,12 +6,14 @@ on:
       - '.github/workflows/t06-durable-checkpoint.yml'
       - 'benchmarks/t06_durable_checkpoint.py'
       - 'requirements-t06.txt'
+      - 'requirements-t06-linux-py312.lock'
   push:
     branches: [main]
     paths:
       - '.github/workflows/t06-durable-checkpoint.yml'
       - 'benchmarks/t06_durable_checkpoint.py'
       - 'requirements-t06.txt'
+      - 'requirements-t06-linux-py312.lock'
   workflow_dispatch:
 
 permissions:
@@ -50,13 +52,15 @@ jobs:
             python --version
             uname -sm
             /usr/lib/postgresql/16/bin/postgres --version
-            sha256sum benchmarks/t06_durable_checkpoint.py requirements-t06.txt
+            sha256sum benchmarks/t06_durable_checkpoint.py requirements-t06.txt requirements-t06-linux-py312.lock
           } | tee t06-evidence/environment.txt
           python -m venv "$RUNNER_TEMP/t06-venv"
           "$RUNNER_TEMP/t06-venv/bin/python" -m pip --isolated install \
             --index-url https://pypi.org/simple --only-binary=:all: \
-            --report t06-evidence/install-report.json -r requirements-t06.txt
+            --report t06-evidence/install-report.json \
+            -c requirements-t06-linux-py312.lock -r requirements-t06.txt
           "$RUNNER_TEMP/t06-venv/bin/python" -m pip --isolated freeze --all | tee t06-evidence/installed.txt
+          diff -u requirements-t06-linux-py312.lock t06-evidence/installed.txt
       - name: Kill, restart and verify
         working-directory: checkout-src
         shell: bash

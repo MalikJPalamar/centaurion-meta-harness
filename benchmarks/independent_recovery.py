@@ -13,7 +13,7 @@ import tempfile
 
 from centaurion.policy_gate import PolicyGate, RestoreApproval, RestoreRequest, policy_version
 from centaurion.provenance import HandoffContext, statement_for
-from centaurion.replay_journal import JournalDenied, initialize_journal
+from centaurion.replay_journal import JournalDenied, initialize_journal, read_audit
 from centaurion.restore_gate import restore_handoff
 from centaurion.workspace_fixture import capture, inspect
 
@@ -144,6 +144,19 @@ def restore_packet(
             raise RuntimeError("replay did not show atomic consumption") from exc
     else:
         raise RuntimeError("replay of approved backup was not denied")
+    audit = read_audit(journal)
+    stages = [row["stage"] for row in audit]
+    expected_stages = ["authorized_dispatch", "restore_verified", "reservation_denied"]
+    if stages != expected_stages:
+        raise RuntimeError("T08 target audit did not record one restore and one denied replay")
+    receipt = audit[0]
+    authorized = receipt["authorization"] or {}
+    if (receipt["artifact_sha256"] != approved_artifact_sha256
+            or authorized.get("statement_sha256") != approved_statement_sha256
+            or authorized.get("signer_key_sha256") != trusted_signer_sha256
+            or authorized.get("policy_version") != approved_policy_version
+            or authorized.get("cedar") != "allow" or authorized.get("opa") != "allow"):
+        raise RuntimeError("T08 target audit does not match the capture and approval bindings")
     if inspect(destination) != payload["artifacts"]:
         raise RuntimeError("freshly restored workspace does not match the signed fixture")
     return {
@@ -154,7 +167,7 @@ def restore_packet(
         "artifact_sha256": request.artifact_sha256, "statement_sha256": approved_statement_sha256,
         "signer_sha256": trusted_signer_sha256, "policy_version": approved_policy_version,
         "base_oid": payload["artifacts"]["base_oid"], "checks": checks,
-        "replay_denied_no_destination": True, "passed": True,
+        "replay_denied_no_destination": True, "audit_stages": stages, "passed": True,
     }
 
 

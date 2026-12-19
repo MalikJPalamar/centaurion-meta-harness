@@ -65,6 +65,7 @@ jobs:
           set -euo pipefail
           mkdir -p p0-evidence
           {
+            printf 'runner=%s/%s run=%s attempt=%s\n' "$RUNNER_OS" "$RUNNER_ARCH" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
             git rev-parse HEAD
             git --version
             python --version
@@ -75,6 +76,7 @@ jobs:
           } > p0-evidence/environment.txt
           python -m unittest discover -s tests -v 2>&1 | tee p0-evidence/tests.txt
           grep -F 'P0 synthetic guarded entry:' p0-evidence/tests.txt
+          grep -F 'T09 fixture audit receipt:' p0-evidence/tests.txt
           ! grep -F 'skipped=' p0-evidence/tests.txt
       - name: Upload synthetic evidence
         if: always()

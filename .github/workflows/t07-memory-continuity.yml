@@ -1,0 +1,77 @@
+name: T07 synthetic memory continuity
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/t07-memory-continuity.yml
+      - benchmarks/t07_memory_continuity.py
+      - benchmarks/fixtures/t07-memory.json
+      - centaurion/memory_fixture.py
+      - docs/T07-MEMORY-CONTINUITY.md
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/t07-memory-continuity.yml
+      - benchmarks/t07_memory_continuity.py
+      - benchmarks/fixtures/t07-memory.json
+      - centaurion/memory_fixture.py
+      - docs/T07-MEMORY-CONTINUITY.md
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  t07:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Fetch and verify the tested revision
+        shell: bash
+        env:
+          SOURCE_BRANCH: ${{ github.event.pull_request.head.ref || github.ref_name }}
+          EXPECTED_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_CONFIG_NOSYSTEM: '1'
+        run: |
+          set -euo pipefail
+          git clone --depth=1 --no-tags --single-branch --branch "$SOURCE_BRANCH" -- https://github.com/MalikJPalamar/centaurion-meta-harness.git checkout-src
+          test "$(git -C checkout-src rev-parse HEAD)" = "$EXPECTED_REVISION"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12.12'
+      - name: Execute the first-class T07 entry point
+        shell: bash
+        working-directory: checkout-src
+        env:
+          PYTHONOPTIMIZE: '0'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          mkdir -p benchmark-evidence
+          {
+            git rev-parse HEAD
+            git --version
+            sha256sum benchmarks/t07_memory_continuity.py centaurion/memory_fixture.py benchmarks/fixtures/t07-memory.json
+          } | tee benchmark-evidence/t07-environment.txt
+          python benchmarks/t07_memory_continuity.py | tee benchmark-evidence/t07.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          evidence = json.loads(Path("benchmark-evidence/t07.json").read_text())
+          checks = evidence.get("checks", {})
+          if (evidence.get("scenario") != "T07" or evidence.get("passed") is not True
+              or evidence.get("expected_records") != 9 or evidence.get("actual_records") != 9
+              or len(checks) != 16 or not all(v is True for v in checks.values())):
+              raise SystemExit("T07 evidence is missing or incomplete")
+          PY
+      - name: Keep the synthetic memory evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: synthetic-t07-evidence
+          path: checkout-src/benchmark-evidence/
+          if-no-files-found: warn
+          retention-days: 14

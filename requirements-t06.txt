@@ -1,0 +1,4 @@
+# T06 synthetic fixture only; transitive resolution is captured by CI.
+langgraph==1.3.5
+langgraph-checkpoint-postgres==3.3.0
+psycopg[binary]==3.3.10

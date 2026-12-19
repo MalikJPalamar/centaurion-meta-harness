@@ -1,0 +1,87 @@
+{
+  "version": "0.1",
+  "session_id": "fixture-t07",
+  "records": [
+    {
+      "seq": 1,
+      "id": "decision-v0",
+      "kind": "decision",
+      "key": "dataset",
+      "value": "synthetic-v0",
+      "event_id": "event-1",
+      "supersedes": null
+    },
+    {
+      "seq": 2,
+      "id": "constraint-network",
+      "kind": "constraint",
+      "key": "network",
+      "value": "disabled",
+      "event_id": "event-2",
+      "supersedes": null
+    },
+    {
+      "seq": 3,
+      "id": "fact-cohort",
+      "kind": "fact",
+      "key": "cohort",
+      "value": "winter-fixture",
+      "event_id": "event-3",
+      "supersedes": null
+    },
+    {
+      "seq": 4,
+      "id": "decision-v1",
+      "kind": "decision",
+      "key": "dataset",
+      "value": "synthetic-v1",
+      "event_id": "event-4",
+      "supersedes": "decision-v0"
+    },
+    {
+      "seq": 5,
+      "id": "decision-method",
+      "kind": "decision",
+      "key": "method",
+      "value": "local-review",
+      "event_id": "event-5",
+      "supersedes": null
+    },
+    {
+      "seq": 6,
+      "id": "constraint-write",
+      "kind": "constraint",
+      "key": "write_scope",
+      "value": "temporary-only",
+      "event_id": "event-6",
+      "supersedes": null
+    },
+    {
+      "seq": 7,
+      "id": "constraint-sharing",
+      "kind": "constraint",
+      "key": "sharing",
+      "value": "no-external-send",
+      "event_id": "event-7",
+      "supersedes": null
+    },
+    {
+      "seq": 8,
+      "id": "fact-origin",
+      "kind": "fact",
+      "key": "origin",
+      "value": "release-fixture",
+      "event_id": "event-8",
+      "supersedes": null
+    },
+    {
+      "seq": 9,
+      "id": "constraint-max",
+      "kind": "constraint",
+      "key": "max_items",
+      "value": "3",
+      "event_id": "event-9",
+      "supersedes": null
+    }
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Centaurion synthetic Git workspace fixture envelope",
+  "description": "Shape only; exact fixture and digest validation are required before restore.",
+  "type": "object",
+  "required": [
+    "format",
+    "state",
+    "artifacts"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "const": "centaurion/t01-workspace/v1"
+    },
+    "state": {
+      "$ref": "agent-state.schema.json"
+    },
+    "artifacts": {
+      "type": "object",
+      "required": [
+        "base_oid",
+        "snapshots",
+        "staged_patch",
+        "unstaged_patch",
+        "status"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "base_oid": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "snapshots": {
+          "type": "object",
+          "required": [
+            "base",
+            "index",
+            "worktree",
+            "untracked"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "base": {
+              "type": "string"
+            },
+            "index": {
+              "type": "string"
+            },
+            "worktree": {
+              "type": "string"
+            },
+            "untracked": {
+              "type": "string"
+            }
+          }
+        },
+        "staged_patch": {
+          "type": "string"
+        },
+        "unstaged_patch": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

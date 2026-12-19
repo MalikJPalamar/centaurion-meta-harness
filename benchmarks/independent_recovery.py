@@ -93,9 +93,18 @@ def restore_packet(
     independently_booted = target_boot != checked_digest(source_boot_sha256)
     outside_host_netns = net_namespace_inode() != host_netns and host_netns > 0
     interfaces = sorted(name for _, name in socket.if_nameindex())
-    has_no_route = len(Path("/proc/net/route").read_text().splitlines()) == 1
+    route_count = sum(1 for line in Path("/proc/self/net/route").read_text().splitlines()
+                      if line.split() and line.split()[0] != "Iface")
+    has_no_route = route_count == 0
     if not (independently_booted and outside_host_netns and interfaces == ["lo"] and has_no_route):
-        raise RuntimeError("T08 requires an independent boot and a fresh loopback-only network namespace")
+        diagnostic = {
+            "distinct_boots": independently_booted,
+            "isolated_network_namespace": outside_host_netns,
+            "interfaces": interfaces,
+            "ipv4_route_count": route_count,
+        }
+        raise RuntimeError("T08 requires an independent boot and a fresh loopback-only network namespace: "
+                           + json.dumps(diagnostic, sort_keys=True))
     if os.geteuid() == 0:
         raise RuntimeError("T08 must restore under an unprivileged user")
     if {member.name for member in packet.iterdir()} != _NAMES:

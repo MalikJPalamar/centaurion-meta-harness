@@ -78,6 +78,45 @@ jobs:
           grep -F 'P0 synthetic guarded entry:' p0-evidence/tests.txt
           grep -F 'T09 fixture audit receipt:' p0-evidence/tests.txt
           ! grep -F 'skipped=' p0-evidence/tests.txt
+      - name: Run the operator rehearsal entry point
+        shell: bash
+        working-directory: checkout-src
+        env:
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_CONFIG_NOSYSTEM: '1'
+        run: |
+          set -euo pipefail
+          engines=(--cosign "$CENTAURION_TEST_COSIGN" --cedar "$CENTAURION_CEDAR" --opa "$CENTAURION_OPA")
+          destination="$RUNNER_TEMP/operator-rehearsal"
+          python -m centaurion.prototype doctor "${engines[@]}" | tee p0-evidence/operator-doctor.json
+          python -m centaurion.prototype rehearse "${engines[@]}" --output "$destination" | tee p0-evidence/operator-rehearsal.json
+          cmp "$destination/receipt.json" p0-evidence/operator-rehearsal.json
+          test -f "$destination/host/audit.sqlite"
+          test -f "$destination/memory.jsonl"
+          test -d "$destination/restored/.git"
+          test -z "$(find "$destination" -type f -name '*.key' -print)"
+          test ! -e "$destination/must-not-exist"
+          if python -m centaurion.prototype rehearse "${engines[@]}" --output "$destination"; then
+            echo 'existing destination was not refused' >&2
+            exit 1
+          fi
+          cmp "$destination/receipt.json" p0-evidence/operator-rehearsal.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          r = json.loads(Path("p0-evidence/operator-rehearsal.json").read_text())
+          checks = r["workspace"]["checks"]
+          assert r["profile"] == "synthetic-operator-rehearsal/v1" and r["passed"] is True
+          assert r["synthetic_only"] is True and r["benchmark_credit_added"] is False
+          assert set(checks) == {"base", "staged", "unstaged", "tracked", "untracked", "status"}
+          assert all(value is True for value in checks.values())
+          assert r["workspace"]["workspace_readback"] is True
+          assert r["workspace"]["replay_denied_no_destination"] is True
+          assert r["workspace"]["audit_bound_to_approval"] is True
+          assert r["workspace"]["audit_stages"] == ["authorized_dispatch", "restore_verified", "reservation_denied"]
+          assert r["memory"]["records"] == 9 and r["memory"]["exact_readback"] is True
+          assert r["memory"]["source_removed_before_import"] is True
+          PY
       - name: Upload synthetic evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

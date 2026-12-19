@@ -15,6 +15,10 @@ Centaurion owns agent state; execution harnesses are replaceable. Target alpha 5
 
 Run the [synthetic-only operator rehearsal](docs/OPERATOR-REHEARSAL.md) to check a signed workspace restore, audited replay refusal, and separate memory recovery from one CLI. It does not change benchmark credit or enable production access.
 
+## Native recovery qualification
+
+The [T02 runbook and redacted receipt checker](docs/T02-NATIVE-RECOVERY.md) prepare a same-harness two-host experiment without touching existing sessions. T02 is not yet qualified.
+
 ## Evidence
 The synthetic Alpha benchmark is **5/10 (50%)**. The [retained 2026-12-19 scorecard](benchmarks/evidence/2026-12-19-alpha-50.md) links exact tested revisions, CI results and fixture limits. Live native harness handoff and self-hosted DeltaDB recovery have not been verified.
 

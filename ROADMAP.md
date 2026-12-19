@@ -1,0 +1,2 @@
+# Alpha roadmap
+1. Reproduce Git baseline and CI. 2. Canonical schema and adapter interface; capture/restore CLI. 3. Cedar and OPA policy fixtures, signed provenance and audit chain. 4. LangGraph/PostgreSQL recovery and memory tests. 5. Same-harness and cross-harness tests on two machines. 6. DeltaDB self-hosting verification and R2/off-provider backup. 7. Expand Google, DeepSeek and Microsoft adapters; qualify 80–90% then 100%. Alpha target T01,T02,T03,T06,T07, with basic security gates; if a scenario is blocked, document and replan rather than silently substitute.

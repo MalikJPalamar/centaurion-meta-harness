@@ -1,0 +1,96 @@
+name: T06 durable checkpoint
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/t06-durable-checkpoint.yml'
+      - 'benchmarks/t06_durable_checkpoint.py'
+      - 'requirements-t06.txt'
+      - 'requirements-t06-linux-py312.lock'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/t06-durable-checkpoint.yml'
+      - 'benchmarks/t06_durable_checkpoint.py'
+      - 'requirements-t06.txt'
+      - 'requirements-t06-linux-py312.lock'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  durable-checkpoint:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Fetch and verify exact revision
+        shell: bash
+        env:
+          SOURCE_BRANCH: ${{ github.event.pull_request.head.ref || github.ref_name }}
+          EXPECTED_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_CONFIG_NOSYSTEM: '1'
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -euo pipefail
+          git clone --depth=1 --no-tags --single-branch --branch "$SOURCE_BRANCH" -- https://github.com/MalikJPalamar/centaurion-meta-harness.git checkout-src
+          test "$(git -C checkout-src rev-parse HEAD)" = "$EXPECTED_REVISION"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12.12'
+      - name: Prepare isolated pinned fixture environment
+        working-directory: checkout-src
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p t06-evidence
+          {
+            git rev-parse HEAD
+            git --version
+            python --version
+            uname -sm
+            /usr/lib/postgresql/16/bin/postgres --version
+            sha256sum benchmarks/t06_durable_checkpoint.py requirements-t06.txt requirements-t06-linux-py312.lock
+          } | tee t06-evidence/environment.txt
+          python -m venv "$RUNNER_TEMP/t06-venv"
+          "$RUNNER_TEMP/t06-venv/bin/python" -m pip --isolated install \
+            --index-url https://pypi.org/simple --only-binary=:all: \
+            --report t06-evidence/install-report.json \
+            -c requirements-t06-linux-py312.lock -r requirements-t06.txt
+          "$RUNNER_TEMP/t06-venv/bin/python" -m pip --isolated freeze --all | tee t06-evidence/installed.txt
+          diff -u requirements-t06-linux-py312.lock t06-evidence/installed.txt
+      - name: Kill, restart and verify
+        working-directory: checkout-src
+        shell: bash
+        env:
+          T06_POSTGRES_BIN: /usr/lib/postgresql/16/bin
+          PYTHONNOUSERSITE: '1'
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/t06-venv/bin/python" benchmarks/t06_durable_checkpoint.py | tee t06-evidence/receipt.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          result = json.loads(Path("t06-evidence/receipt.json").read_text())
+          checks = result.get("checks", {})
+          expected = {
+              "worker_sigkilled", "postgres_restarted", "durable_plan", "effect_uncheckpointed",
+              "effect_committed_before_kill", "plan_not_replayed", "effect_retried",
+              "effect_not_duplicated", "completed_checkpoint_read_back",
+          }
+          if (result.get("scenario") != "T06" or result.get("passed") is not True
+              or set(checks) != expected or not all(checks[key] is True for key in expected)
+              or result.get("synthetic_effect_rows") != 1
+              or result.get("synthetic_effect_attempts") != 2):
+              raise SystemExit("T06 did not prove the crash boundary and exactly one committed effect")
+          PY
+      - name: Upload synthetic evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: synthetic-t06-evidence
+          path: checkout-src/t06-evidence/
+          if-no-files-found: warn
+          retention-days: 14

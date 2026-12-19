@@ -52,7 +52,7 @@ python3 -m unittest discover -s tests -p test_policy_gate.py -v
 - Cedar CLI **4.14.1**, Apache-2.0, [upstream source](https://github.com/cedar-policy/cedar/tree/v4.14.1/cedar-policy-cli). Upstream Rust minimum is 1.89. For an isolated build with Rust already installed: `cargo install --locked --version 4.14.1 --root /owner-selected/tool-root cedar-policy-cli`.
 - OPA **1.11.0**, Apache-2.0, [upstream release and checksums](https://github.com/open-policy-agent/opa/releases/tag/v1.11.0). Linux amd64 static asset SHA-256: `53451e1d1362dbb11d6703c159b05de5cd18278fa4aee0b75a0b9590d573fd0a`; select and verify the corresponding official asset for other platforms.
 
-Initial evidence (2026-12-19, Linux x86_64, Python 3.12.16): 13 adapter tests
+Initial evidence (2026-12-19, Linux x86_64, Python 3.12.16): 14 adapter tests
 passed; the live test was skipped because the two pinned engines were not
 available in the attached sandbox. This does **not** qualify T09, establish
 actual signature/replay protection or permit importing real user data.

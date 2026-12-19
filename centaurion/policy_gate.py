@@ -184,7 +184,8 @@ class PolicyGate:
                 versions = (_run([cedar, "--version"], tmp), _run([opa, "version"], tmp))
                 if any(r.returncode != 0 or r.stderr.strip() for r in versions):
                     return PolicyDecision(False, "engine_version_unavailable", version)
-                if (versions[0].stdout.strip() != f"cedar {CEDAR_VERSION}"
+                if (versions[0].stdout.strip() not in (
+                        f"cedar {CEDAR_VERSION}", f"cedar-policy-cli {CEDAR_VERSION}")
                     or versions[1].stdout.splitlines()[:1] != [f"Version: {OPA_VERSION}"]):
                     return PolicyDecision(False, "engine_version_mismatch", version)
                 cedar_allowed = _allow_cedar(_run([

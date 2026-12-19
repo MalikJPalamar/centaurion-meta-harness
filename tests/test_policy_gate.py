@@ -122,6 +122,10 @@ class GateAdapterTests(unittest.TestCase):
             self.request, principal='fixture"')).code)
         self.assertFalse(self.calls)
 
+    def test_packaged_cedar_cli_version_banner(self):
+        self.version = result(stdout=f"cedar-policy-cli {CEDAR_VERSION}\n")
+        self.assertTrue(self.evaluate().allowed)
+
     def test_engine_version_mismatch(self):
         self.version = result(stdout="cedar 4.0.0\n")
         self.assertEqual("engine_version_mismatch", self.evaluate().code)

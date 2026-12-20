@@ -73,4 +73,4 @@ a session artifact.
 **Remaining gate:** verify availability and authorization of a matching second host; obtain an
 authorized, disposable synthetic native CLI run with target resume/continuation and real
 two-host workspace/transcript observations. Do not substitute Git-only portability (T01),
-offline fixture restore (T08), or a simulated transcript for T02. Current score stays **5/10**.
+offline fixture restore (T08), or a simulated transcript for T02. See the [project scorecard](../README.md) for the current total; T02 remains pending.

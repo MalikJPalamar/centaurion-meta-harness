@@ -20,6 +20,6 @@ Run the [synthetic-only operator rehearsal](docs/OPERATOR-REHEARSAL.md) to check
 The [T02 runbook and redacted receipt checker](docs/T02-NATIVE-RECOVERY.md) prepare a same-harness two-host experiment without touching existing sessions. T02 is not yet qualified.
 
 ## Evidence
-The synthetic Alpha benchmark is **5/10 (50%)**. The [retained 2026-12-19 scorecard](benchmarks/evidence/2026-12-19-alpha-50.md) links exact tested revisions, CI results and fixture limits. Live native harness handoff and self-hosted DeltaDB recovery have not been verified.
+The synthetic-fixture benchmark is **6/10 (60%)**: T01, T03, T06, T07, T08 and T09. The [retained 2026-12-19 scorecard](benchmarks/evidence/2026-12-19-alpha-50.md) records the original five gates; the [independently reviewed native T03 receipt](benchmarks/evidence/2026-12-20-t03-native.md) records the bounded Claude-to-Codex canonical-context handoff. T02, T04, T05 and T10 remain pending. Native transcript import, two-host native recovery, self-hosted DeltaDB recovery and production readiness have not been verified.
 
 See [Mission](MISSION.md), [PRD](PRD.md), [Agent instructions](AGENTS.md), [Provenance](docs/PROVENANCE.md), [Benchmark](benchmarks/ACCEPTANCE-CRITERIA.md). Public repository: synthetic fixtures only; never commit secrets or real transcripts.

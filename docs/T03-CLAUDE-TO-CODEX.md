@@ -1,6 +1,6 @@
 # T03: Claude Code → Codex CLI, preserve completed and pending actions
 
-**Status: offline fixture only; T03 remains pending.** This is a one-way, canonical-context adapter. It gives a **new** Codex session a synthetic task brief; it does not import Claude's native transcript, restore a workspace, connect a provider, or grant an action. This direction only does not establish T02 native resume, T04, or T10.
+**Status: bounded native T03 qualified; see the [independently reviewed 2026-12-20 receipt](../benchmarks/evidence/2026-12-20-t03-native.md).** This is a one-way, canonical-context adapter. It gives a **new** Codex session a synthetic task brief; it does not import Claude's native transcript, restore a workspace, connect a provider, or grant an action. This direction only does not establish T02 native resume, T04, or T10.
 
 ## Offline rehearsal
 
@@ -23,4 +23,4 @@ The vendor references document [Claude Code's CLI](https://code.claude.com/docs/
 3. Open a new Codex session with execution/tools denied and import only the generated brief. Independently capture what Codex actually proposes. The operator validates one pending result and records it in the local fictional ledger, not in an external service. No live approval, write, post, or account should be accessible from the fixture.
 4. Redacted receipt: use `kind: "native-candidate"` and three separate SHA-256 digests of the source Claude observation, target Codex observation and independent action ledger. Store original fixtures privately if authorized. Record source/target versions, command lines, environment and run artifacts separately; never put host identifiers, raw prompts, login traces or a provider transcript into the public receipt. A structurally valid candidate only earns independent review. A reviewer must inspect original evidence, verify that no completed action repeated, and check the benchmark before changing the score.
 
-The ordinary test suite uses constructed observations, not live model output. A matching result does not prove a provider ran, authenticate a digest, enforce an external idempotency policy, or mean production is ready. T03 is pending and benchmark credit is unchanged.
+The ordinary test suite uses constructed observations, not live model output. A matching result does not prove a provider ran, authenticate a digest, enforce an external idempotency policy, or mean production is ready. Offline test results do not change benchmark credit. The separately reviewed native receipt establishes only the bounded synthetic T03 qualification described above.

@@ -9,9 +9,20 @@ offline fixture and validator do not add benchmark credit.
 - Google documents [Antigravity CLI headless mode](https://antigravity.google/docs/cli/headless/):
   one-prompt `agy -p`, explicit `--model`, bounded `--print-timeout`, and
   `--output-format stream-json`. Its example model list names
-  `gemini-4-neon-medium` (Gemini Neon Medium). This is a **direct** model
-  pin, not `gemini-pro-orchestrator-neon`, which can hand implementation to a
-  different model. See Google's [model details](https://antigravity.google/docs/models/).
+  `gemini-4-neon-medium` (Gemini Neon Medium) and
+  `gemini-4-hydrogen-medium` (Gemini Hydrogen Medium). T04 requires a
+  Google-compatible harness, not a particular tier or model. Either of
+  these model IDs can be planned as a **direct** pin; the default is Neon;
+  select Hydrogen explicitly before an experiment. Do not select
+  `gemini-pro-orchestrator-neon` or any other orchestration or provider route.
+  See Google's [model details](https://antigravity.google/docs/models/).
+- Google's [Workspace guide](https://antigravity.google/docs/workspace/)
+  states that standard Workspace plans do not automatically include
+  Antigravity. Eligible Business Starter subscriptions may support
+  separately enabled prepaid usage. The docs are not proof that any
+  specific account or plan already has Hydrogen, Neon, remaining quota, or
+  permission to spend. Do not activate usage, subscribe, or change accounts
+  to make this fixture run.
 - The documented headless behavior rejects unknown model IDs rather than
   falling back. On the exact approved installed build, require the model
   pin in the invocation, native `init.model` equal to the direct pin,
@@ -36,10 +47,20 @@ offline fixture and validator do not add benchmark credit.
 python3 -m benchmarks.t04_antigravity_receipt brief t04-77777777777777777777777777777777
 python3 -m benchmarks.t04_antigravity_receipt template
 python3 -m benchmarks.t04_antigravity_receipt validate < redacted-candidate.json
+python3 -m benchmarks.t04_antigravity_receipt template --model gemini-4-hydrogen-medium
+python3 -m benchmarks.t04_antigravity_receipt validate --model gemini-4-hydrogen-medium < redacted-candidate.json
 python3 -m unittest discover -s tests -p test_t04_antigravity_receipt.py -v
 ```
 
-The unchanged template intentionally fails. Successful validation of a
+The unchanged template intentionally fails. Record the intended direct
+model in the private experiment plan and template before starting either
+provider. The later independent reviewer selects that same planned model
+with `--model` (or its documented Neon default); a receipt cannot declare a
+different model on its own. Consistency requires an exact match between
+the predeclared route, reviewed invocation and native `init.model`, and the
+validator reports which model was checked. Switching models means a new,
+explicitly approved experiment, never a fallback for the same run.
+Successful validation of a
 complete **candidate** means its redacted fields are consistent, not that
 the claim is genuine or accepted. The checker cannot see any provider,
 establish machine identity, or award credit. Record inputs with reviewed
@@ -47,7 +68,7 @@ private originals; do not pipe raw native streams or real transcript files
 to this tool. The CLI uses Python standard library only (PSF License).
 Antigravity is a vendor CLI, not an installed or redistributed dependency.
 
-**Executed (Linux x86_64, Python 3.12.16): 11/11 offline tests passed.**
+**Executed (Linux x86_64, Python 3.12.16): 14/14 offline tests passed.**
 The suite invokes the actual CLI by subprocess. It verifies the fixed brief,
 rejects incorrect model/scope, missing or tampered transport, wrong totals,
 tool or permission anomalies, repeated or unexpected actions, workspace
@@ -61,8 +82,10 @@ drift, and unsafe receipt contents. These are logic tests, not provider proof.
    observed Codex CLI `0.176.0` baseline from
    [T02](T02-NATIVE-RECOVERY.md), not a newly executed version check. A
    newer build needs a qualification revision, not an install or downgrade
-   by implication. Verify the direct model is available for this account and
-   the target version emits the documented evidence; if not, stop. Do not
+   by implication. Before running, select and record one direct model.
+   Verify it is already available in the approved account without new
+   charges and the target version emits the documented evidence; if not,
+   stop. Do not
    fall back to Orchestrator, another model, a different seat or a different
    workspace; do not bypass limits or spend.
 2. Run Codex in a throwaway scope using only the two fictional inputs and one
@@ -92,8 +115,9 @@ drift, and unsafe receipt contents. These are logic tests, not provider proof.
    ```sh
    umask 077
    prompt=$(cat ./t04-brief.txt)
+   model=gemini-4-neon-medium  # exact predeclared model; or gemini-4-hydrogen-medium
    agy -p "$prompt" --mode plan --sandbox --print-timeout 2m \
-     --model gemini-4-neon-medium --output-format stream-json \
+     --model "$model" --output-format stream-json \
      > ./private-t04-events.ndjson 2> ./private-t04-stderr.txt
    ```
 

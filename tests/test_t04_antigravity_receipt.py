@@ -13,8 +13,8 @@ from benchmarks import t04_antigravity_receipt as receipt
 RUN = "t04-" + "7" * 32
 
 
-def candidate():
-    doc = receipt.template()
+def candidate(model=receipt.MODEL):
+    doc = receipt.template(model)
     doc["record_kind"] = "native-candidate"
     doc["run_id"] = RUN
     expected = receipt.brief_sha256(RUN)
@@ -29,7 +29,7 @@ def candidate():
     doc["target"].update(
         platform="darwin-arm64", cli_version="1.5.22", host_sha256="b" * 64,
         observation_sha256="e" * 64, argv_sha256="f" * 64,
-        redacted_stream_sha256="1" * 64, init_model=receipt.MODEL,
+        redacted_stream_sha256="1" * 64, init_model=model,
         permission_mode="request-review", fresh_conversation=True, exit_code=0,
         result_status="SUCCESS", permission_denials=0, tool_steps=0, subagent_steps=0,
         result={"fixture_run": RUN, "completed_pending": receipt.PENDING,
@@ -62,6 +62,37 @@ class OfflineReceiptTests(unittest.TestCase):
         self.assertIs(status["accepted_for_independent_review"], True)
         self.assertIs(status["native_execution_performed"], False)
         self.assertIs(status["t04_qualified"], False)
+        self.assertEqual(status["target_model"], receipt.MODEL)
+
+    def test_explicit_hydrogen_opt_in_is_recorded_but_not_qualified(self):
+        model = receipt.HYDROGEN_MODEL
+        template = cli("template", "--model", model)
+        self.assertEqual(template.returncode, 0, template)
+        self.assertEqual(json.loads(template.stdout)["route"]["target_model"], model)
+        result = cli("validate", "--model", model, input_text=json.dumps(candidate(model)))
+        self.assertEqual(result.returncode, 0, result)
+        status = json.loads(result.stdout)
+        self.assertEqual(status["target_model"], model)
+        self.assertIs(status["t04_qualified"], False)
+        self.assertIs(status["native_execution_performed"], False)
+
+    def test_hydrogen_cannot_be_declared_by_receipt_or_used_as_fallback(self):
+        self.assert_rejected(candidate(receipt.HYDROGEN_MODEL))
+        neon = candidate()
+        result = cli("validate", "--model", receipt.HYDROGEN_MODEL, input_text=json.dumps(neon))
+        self.assertEqual(result.returncode, 2)
+        hydrogen = candidate(receipt.HYDROGEN_MODEL)
+        hydrogen["target"]["init_model"] = receipt.MODEL
+        result = cli("validate", "--model", receipt.HYDROGEN_MODEL, input_text=json.dumps(hydrogen))
+        self.assertEqual(result.returncode, 2)
+
+    def test_rejects_non_google_orchestrator_and_unapproved_opts(self):
+        for model in ("claude-sonnet-5.5", "gemini-pro-orchestrator-neon", "gemini-helium-medium"):
+            self.assertEqual(cli("template", "--model", model).returncode, 2)
+            doc = candidate()
+            doc["route"]["target_model"] = model
+            doc["target"]["init_model"] = model
+            self.assert_rejected(doc)
 
     def test_scaffold_always_blocks(self):
         template = cli("template")

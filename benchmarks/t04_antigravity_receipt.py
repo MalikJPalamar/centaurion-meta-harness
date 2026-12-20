@@ -9,6 +9,8 @@ import sys
 
 SCHEMA = "centaurion/t04-antigravity-candidate/v1"
 MODEL = "gemini-4-neon-medium"
+HYDROGEN_MODEL = "gemini-4-hydrogen-medium"
+DIRECT_MODELS = (MODEL, HYDROGEN_MODEL)
 SOURCE_VERSION = "0.176.0"
 MAX_BYTES = 16_384
 RUN_ID = re.compile(r"t04-[a-f0-9]{32}\Z")
@@ -80,10 +82,15 @@ def brief_sha256(run_id):
     return hashlib.sha256(brief(run_id).removesuffix("\n").encode("utf-8")).hexdigest()
 
 
-def template():
+def selected_route(model):
+    need(type(model) is str and model in DIRECT_MODELS, "undeclared direct Google model")
+    return {**ROUTE, "target_model": model}
+
+
+def template(expected_model=MODEL):
     return {
         "schema": SCHEMA, "record_kind": "scaffold", "scope": "disposable-synthetic-only",
-        "run_id": None, "route": ROUTE.copy(),
+        "run_id": None, "route": selected_route(expected_model),
         "source": dict.fromkeys(sorted(SOURCE_FIELDS)), "target": dict.fromkeys(sorted(TARGET_FIELDS)),
         "transport": dict.fromkeys(sorted(TRANSPORT_FIELDS)),
         "workspace": {stage: dict.fromkeys(sorted(WORKSPACE_KEYS)) for stage in sorted(WORKSPACE_STAGES)},
@@ -96,12 +103,13 @@ def _integers(data, values, message):
              for key, expected in values.items()), message)
 
 
-def validate(doc):
-    shape(doc, template().keys(), "unexpected receipt fields")
+def validate(doc, expected_model=MODEL):
+    template_for_model = template(expected_model)
+    shape(doc, template_for_model.keys(), "unexpected receipt fields")
     need(doc["schema"] == SCHEMA and doc["scope"] == "disposable-synthetic-only",
          "unknown receipt profile")
     need(doc["record_kind"] == "native-candidate", "scaffold cannot supply native evidence")
-    need(doc["route"] == ROUTE, "unexpected handoff route or model")
+    need(doc["route"] == template_for_model["route"], "unexpected handoff route or undeclared model")
     run_id = doc["run_id"]
     need(valid_run(run_id), "invalid fixture run identifier")
     source, target = doc["source"], doc["target"]
@@ -132,7 +140,7 @@ def validate(doc):
          "record the exact target CLI version")
     need(digest(target["argv_sha256"]) and digest(target["redacted_stream_sha256"]),
          "missing native command or stream evidence")
-    need(target["init_model"] == MODEL, "exact direct model missing from native init")
+    need(target["init_model"] == expected_model, "declared direct model missing from native init")
     need(target["permission_mode"] == "request-review" and target["fresh_conversation"] is True,
          "target did not start a fresh reviewed conversation")
     need(target["result_status"] == "SUCCESS", "native target run did not succeed")
@@ -162,6 +170,7 @@ def validate(doc):
                         "unexpected_effects": 0}, "completed effect repeated or an unexpected effect occurred")
     return {
         "schema": SCHEMA, "accepted_for_independent_review": True,
+        "target_model": expected_model,
         "native_execution_performed": False, "t04_qualified": False,
         "note": "Shape and consistency only. A reviewer must inspect original authorized evidence.",
     }
@@ -184,20 +193,22 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     b = sub.add_parser("brief")
     b.add_argument("run_id")
-    sub.add_parser("template")
-    sub.add_parser("validate")
+    for action in ("template", "validate"):
+        command = sub.add_parser(action)
+        command.add_argument("--model", default=MODEL, choices=DIRECT_MODELS,
+                             help="predeclared direct model; default: %(default)s")
     args = parser.parse_args(argv)
     try:
         if args.command == "brief":
             print(brief(args.run_id), end="")
             return 0
         if args.command == "template":
-            result = template()
+            result = template(args.model)
         else:
             raw = sys.stdin.buffer.read(MAX_BYTES + 1)
             need(len(raw) <= MAX_BYTES, "receipt exceeds bounded input")
             doc = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_pairs, parse_constant=invalid_constant)
-            result = validate(doc)
+            result = validate(doc, args.model)
     except ReceiptError as exc:
         print(f"T04 receipt rejected: {exc}", file=sys.stderr)
         return 2

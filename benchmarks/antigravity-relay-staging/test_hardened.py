@@ -30,7 +30,7 @@ def message(body=None,kind='application/json',extra=b'',chunked=False,status=b'2
 
 def fixture(run='fictional-run'):
     source={'kind':'fictional-codex-witness/v1','run':run,'harness':'codex-cli','version':'synthetic-1',
-            'model':'fictional-model','source_closed':True,'decision':'report-only',
+            'model':'fictional-model','source_closed':True,'observed_at':int(time.time()),'decision':'report-only',
             'completed':['retain-fixture-receipt'],'pending':['review-fixture-total'],
             'approval':'fresh-review-required','active_grants':[],'effect_count':1,
             'workspace':{k:h.digest(('fictional-workspace:'+k).encode()) for k in ('base','index','worktree','untracked','status')}}
@@ -169,11 +169,30 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.mock.connections,0)
     def test_crash_after_commit_cannot_connect_on_reopen(self):
         self.start()
-        def crash(stage):
-            if stage=='reserved':raise RuntimeError('fictional crash')
-        with self.assertRaises(RuntimeError):self.send(phase=crash)
+        code = """import importlib.util,sys,os
+s=importlib.util.spec_from_file_location('hard',sys.argv[1]);h=importlib.util.module_from_spec(s);sys.modules['hard']=h;s.loader.exec_module(h)
+h.reserve(sys.argv[2],h.Plan('fictional-run',b'',sys.argv[3],int(sys.argv[4])))
+os._exit(79)
+"""
+        child=subprocess.run([sys.executable,'-I','-B','-c',code,h.__file__,str(self.db),self.plan.binding,str(self.plan.expires)],timeout=3,capture_output=True)
+        self.assertEqual(child.returncode,79)
         with self.assertRaises(h.Denied):self.send()
         self.assertEqual(self.spent(),1);self.assertEqual(self.mock.connections,0)
+    def test_failure_observed_inside_connect_no_application_write(self):
+        self.start();original=socket.socket;health=self.health
+        class LostDuringConnect(original):
+            def connect(self,address):
+                super().connect(address)
+                health['controller']=False
+        with patch.object(h.socket,'socket',LostDuringConnect):
+            with self.assertRaises(h.Denied):self.send()
+        self.assertEqual(self.mock.requests,[]);self.assertEqual(self.spent(),1)
+    def test_fsync_failure_stops_before_connection(self):
+        self.start()
+        with patch.object(h.os,'fsync',side_effect=OSError('fictional storage failure')):
+            with self.assertRaises(h.Denied):self.send()
+        with self.assertRaises(h.Denied):self.send()
+        self.assertEqual(self.mock.connections,0)
     def test_response_loss_unknown_stays_spent(self):
         self.start(output=b'')
         with self.assertRaises(h.Denied):self.send()
@@ -191,7 +210,7 @@ class Tests(unittest.TestCase):
         bad=event();bad['candidates'][0]['content']['parts']=[{'functionCall':{'name':'run_command'}}]
         cases=[message(status=b'302 Found'),message(extra=b'Content-Length: 1\r\n'),
                message(extra=b'X-Unknown: yes\r\n'),message(extra=b'Transfer-Encoding: chunked\r\n'),
-               message(body=h.canonical(bad)),message(body=b'{"x":NaN}'),message(body=b'{"x":1,"x":2}'),
+               message(body=h.canonical(bad)),message()+b'trailing',message(body=b'{"x":NaN}'),message(body=b'{"x":1,"x":2}'),
                message(body=b'x'*16385),message(body=b'data: {}',kind='text/event-stream'),
                b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 999\r\n\r\n{}',
                b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\nfffffff\r\n',
@@ -205,7 +224,7 @@ class Tests(unittest.TestCase):
                 self.assertEqual(self.mock.connections,1)
     def test_owner_pins_source_body_policy_identity_expiry(self):
         raw,source=fixture();p=h.decode(raw);s=h.decode(source)
-        for key,value in [('harness','other'),('source_closed',False),('active_grants',['grant']),('effect_count',2)]:
+        for key,value in [('harness','other'),('source_closed',False),('active_grants',['grant']),('effect_count',2),('observed_at',0)]:
             other=h.canonical(dict(s,**{key:value}))
             with self.assertRaises(h.Denied):
                 h.load_plan(raw,owner_digest=h.digest(raw),source=other,source_digest=h.digest(other),now=int(time.time()))

@@ -61,9 +61,11 @@ def load_plan(raw, *, owner_digest, source, source_digest, now):
         run = p['run']
         need(type(run) is str and 1 <= len(run) <= 64 and run.isascii() and
              all(c.isalnum() or c == '-' for c in run))
+        need(type(witness.get('observed_at')) is int and now - 60 <= witness['observed_at'] <= now)
         expected_source = {
             'kind': 'fictional-codex-witness/v1', 'run': run, 'harness': 'codex-cli',
             'version': 'synthetic-1', 'model': 'fictional-model', 'source_closed': True,
+            'observed_at': witness['observed_at'],
             'decision': 'report-only', 'completed': ['retain-fixture-receipt'],
             'pending': ['review-fixture-total'], 'approval': 'fresh-review-required',
             'active_grants': [], 'effect_count': 1,
@@ -224,6 +226,8 @@ def response(sock, guard):
         else:
             need(False)
         body = bytes(body)
+    guard.check()
+    need(sock.recv(1) == b'') # Connection: close; reject trailing bytes or a non-closing peer
     if headers[b'content-type'] == b'text/event-stream':
         blocks = body.split(b'\n\n')
         need(blocks[-1] == b'' and 1 <= len(blocks) - 1 <= 8)

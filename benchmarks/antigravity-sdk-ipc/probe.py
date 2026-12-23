@@ -10,6 +10,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import tempfile
+import re
 import urllib.request
 import urllib.error
 
@@ -55,8 +56,22 @@ def shape(v):
         if v in ("user","model","NONE","AUTO","ANY","TEXT","STOP",PROMPT,SYSTEM):
             return {"known":v}
         # Only expose bounded lengths and hashes of unexpected synthetic fields.
-        return {"unknown_string_len":len(v), "sha256":hashlib.sha256(v.encode()).hexdigest(),
+        out={"unknown_string_len":len(v), "sha256":hashlib.sha256(v.encode()).hexdigest(),
                 "contains_system":SYSTEM in v, "contains_prompt":PROMPT in v}
+        if SYSTEM in v or PROMPT in v:
+            # Print only syntax, known fixed vocabulary, and fixture labels; redact all
+            # unknown word and numeric tokens, never output random IDs or generated dates.
+            safe={"System","system","User","user","Message","message","Input","input","Query","query",
+                  "Context","context","current","Current","date","Date","time","Time","timezone","Timezone",
+                  "is","in","the","The","UTC","GMT","now","Now","Today","today","at","on",
+                  "environment","Environment","instruction","instructions","Information","information",
+                  "request","Request","local","Local","timestamp","Timestamp","system_reminder",
+                  "user_input","user_query","user_message","user_request","user_context","metadata"}
+            t=v.replace(SYSTEM,"KNOWN_SYSTEM").replace(PROMPT,"KNOWN_PROMPT")
+            out["redacted_syntax"]=re.sub(r"[A-Za-z0-9_]+",lambda m:m.group(0) if m.group(0) in safe|{"KNOWN_SYSTEM","KNOWN_PROMPT"} else ("D"*len(m.group(0)) if m.group(0).isdigit() else "X"*len(m.group(0))),t)
+        else:
+            out["decimal_only"]=v.isascii() and v.isdecimal()
+        return out
     if type(v) in (bool,int,float) or v is None:
         return v
     raise ProbeError("unknown JSON shape")

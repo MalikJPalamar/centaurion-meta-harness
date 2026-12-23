@@ -1,0 +1,44 @@
+name: Draft mock-only egress hardening
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions: {}
+jobs:
+  mock-tls:
+    if: github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'draft/t04-egress-hardening-local'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Fetch exact public head anonymously
+        env:
+          REVISION: ${{ github.event.pull_request.head.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_CONFIG_NOSYSTEM: '1'
+        run: |
+          set -eu
+          git clone --quiet --no-checkout https://github.com/MalikJPalamar/centaurion-meta-harness.git source
+          git -C source checkout --quiet --detach "$REVISION"
+          test "$(git -C source rev-parse HEAD)" = "$REVISION"
+      - name: Generate ephemeral fictional TLS fixture and run with no network
+        run: |
+          set -eu
+          taskdir=$(mktemp -d)
+          trap 'rm -rf "$taskdir"' EXIT
+          mkdir "$taskdir/certs" "$taskdir/code"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=fixture.invalid \
+            -addext subjectAltName=DNS:fixture.invalid \
+            -keyout "$taskdir/certs/key.pem" -out "$taskdir/certs/cert.pem" >/dev/null 2>&1
+          chmod 755 "$taskdir" "$taskdir/certs" "$taskdir/code"
+          chmod 444 "$taskdir/certs/"*.pem
+          cp source/benchmarks/antigravity-relay-staging/{hardened.py,test_hardened.py} "$taskdir/code/"
+          chmod 444 "$taskdir/code/"*.py
+          docker run --rm --network=none --read-only --user 65532:65532 \
+            --cap-drop=ALL --security-opt=no-new-privileges:true --pids-limit=64 --memory=512m --cpus=1 \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777 \
+            --mount "type=bind,source=$taskdir/code,target=/fixture,readonly" \
+            --mount "type=bind,source=$taskdir/certs,target=/certs,readonly" \
+            --env FIXTURE_TLS_DIR=/certs --env HOME=/tmp \
+            python:3.12.12-slim-bookworm@sha256:2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301 \
+            python -I -B /fixture/test_hardened.py

@@ -1,0 +1,147 @@
+name: Draft offline production-shaped fake TLS relay staging
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions: {}
+jobs:
+  staging:
+    if: github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'draft/t04-fake-tls-relay-20261223'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Anonymous clone of exact public draft revision
+        shell: bash
+        env:
+          EXPECTED_REVISION: ${{ github.event.pull_request.head.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_CONFIG_NOSYSTEM: '1'
+        run: |
+          set -euo pipefail
+          git clone --depth=1 --no-tags --single-branch --branch draft/t04-fake-tls-relay-20261223 -- https://github.com/MalikJPalamar/centaurion-meta-harness.git source
+          test "$(git -C source rev-parse HEAD)" = "$EXPECTED_REVISION"
+      - name: Execute isolated fictional owner, native SDK, broker, egress, TLS mock and audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          prefix="fixture-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          containers=()
+          volumes=()
+          cleanup() {
+            for c in "${containers[@]}"; do docker rm -f "$c" >/dev/null 2>&1 || true; done
+            for v in "${volumes[@]}"; do docker volume rm "$v" >/dev/null 2>&1 || true; done
+          }
+          trap cleanup EXIT
+          for n in relay egress state effects control tls trust certs plans; do
+            v="$prefix-$n"
+            docker volume create "$v" >/dev/null
+            volumes+=("$v")
+          done
+          ctx=$(mktemp -d)
+          cp source/benchmarks/antigravity-relay-staging/{Dockerfile,stage.py,reviewed-ipc.py,requirements.lock} "$ctx/"
+          docker build --platform linux/amd64 --tag centaurion-relay-staging:1 "$ctx"
+          rm -rf "$ctx"
+          # Docker volume authority is role-specific. No host paths, published ports, or credentials.
+          create() {
+            local name=$1 role=$2 spec=$3
+            shift 3
+            local opts=() item n mode
+            if [[ -n "$spec" ]]; then
+              IFS=, read -ra items <<< "$spec"
+              for item in "${items[@]}"; do
+                n=${item%:*}; mode=${item#*:}
+                opt="type=volume,source=$prefix-$n,target=/$n"
+                [[ "$mode" == ro ]] && opt+=",readonly"
+                opts+=(--mount "$opt")
+              done
+            fi
+            docker create --name "$prefix-$name" --pull=never --network=none --read-only --user 65532:65532 \
+              --cap-drop=ALL --security-opt=no-new-privileges:true --pids-limit=64 \
+              --memory=1g --cpus=1 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777 \
+              "${opts[@]}" centaurion-relay-staging:1 "$role" "$@" >/dev/null
+            containers+=("$prefix-$name")
+            docker inspect "$prefix-$name" | python3 -c '
+          import json,sys
+          c=json.load(sys.stdin)[0]; h=c["HostConfig"]
+          prefix, spec=sys.argv[1:]
+          expected={("/"+x.split(":")[0],prefix+"-"+x.split(":")[0],x.endswith(":rw")) for x in spec.split(",") if x}
+          actual={(m["Destination"],m["Name"],m["RW"]) for m in c.get("Mounts",[]) if m["Type"]=="volume"}
+          assert actual == expected
+          assert all(m["Type"] in ("volume","tmpfs") for m in c.get("Mounts",[]))
+          assert all(m["Destination"]=="/tmp" for m in c.get("Mounts",[]) if m["Type"]=="tmpfs")
+          assert h["NetworkMode"]=="none" and h["ReadonlyRootfs"] and not h["Privileged"] and c["Config"]["User"]=="65532:65532"
+          assert not h.get("Binds") and not h.get("VolumesFrom") and not h.get("PortBindings") and not h.get("Devices") and not h.get("CapAdd")
+          assert "ALL" in h.get("CapDrop",[]) and "no-new-privileges:true" in h.get("SecurityOpt",[])
+          assert set(h.get("Tmpfs",{}))=={"/tmp"} and h["PidsLimit"]==64
+          assert not any(k.startswith(("GITHUB_","GH_","GOOGLE_","GEMINI_","OPENAI_","ANTHROPIC_","AWS_","AZURE_")) or (k.endswith(("_TOKEN","_KEY","_SECRET")) and k != "GPG_KEY") for k in (x.split("=",1)[0] for x in c["Config"]["Env"]))
+          print("isolation verified")
+          ' "$prefix" "$spec"
+          }
+          run() {
+            local name=$1
+            create "$@"
+            docker start -a "$prefix-$name"
+          }
+          start() {
+            local name=$1 expected=$2
+            shift 2
+            create "$name" "$@"
+            docker start "$prefix-$name" >/dev/null
+            for _ in {1..50}; do
+              if docker logs "$prefix-$name" 2>&1 | grep -Fxq "$expected"; then return; fi
+              sleep .2
+            done
+            echo "fixture daemon startup failed"
+            exit 1
+          }
+          run owner owner plans:rw
+          run certs certs certs:rw,trust:rw
+          start ctl controller-ready heartbeat control:rw controller
+          start obs observer-ready heartbeat control:rw observer
+          start mock mock-ready mock tls:rw,certs:ro,effects:rw
+          start egress egress-ready egress egress:rw,tls:ro,trust:ro,plans:ro,control:ro
+          spec="relay:rw,egress:ro,state:rw,plans:ro,control:ro"
+          start broker_native broker-ready broker "$spec" native
+          run native client relay:ro native
+          docker stop --time=1 "$prefix-broker_native" >/dev/null
+          start broker_race broker-ready broker "$spec" race
+          run race client relay:ro race
+          docker stop --time=1 "$prefix-broker_race" >/dev/null
+          start broker_db broker-ready broker "relay:rw,egress:ro,state:ro,plans:ro,control:ro" db-fault
+          run db_fault client relay:ro db-fault
+          docker stop --time=1 "$prefix-broker_db" >/dev/null
+          docker stop --time=1 "$prefix-ctl" >/dev/null
+          sleep 1.3
+          start broker_ctl broker-ready broker "$spec" controller
+          run controller client relay:ro controller
+          docker stop --time=1 "$prefix-broker_ctl" >/dev/null
+          start ctl2 controller-ready heartbeat control:rw controller
+          docker stop --time=1 "$prefix-obs" >/dev/null
+          sleep 1.3
+          start broker_obs broker-ready broker "$spec" observer
+          run observer client relay:ro observer
+          docker stop --time=1 "$prefix-broker_obs" >/dev/null
+          start obs2 observer-ready heartbeat control:rw observer
+          start broker_crash broker-ready broker "$spec" crash
+          run crash client relay:ro crash
+          status=$(timeout 10 docker wait "$prefix-broker_crash")
+          test "$status" = 79
+          start broker_crash_restart broker-ready broker "$spec" crash
+          run crash_replay client relay:ro replay
+          docker stop --time=1 "$prefix-broker_crash_restart" >/dev/null
+          start broker_lost broker-ready broker "$spec" response-lost
+          run lost client relay:ro response-lost
+          docker stop --time=1 "$prefix-broker_lost" >/dev/null
+          start broker_lost_restart broker-ready broker "$spec" response-lost
+          run lost_replay client relay:ro replay
+          docker stop --time=1 "$prefix-broker_lost_restart" >/dev/null
+          for case in timeout redirect tls-host tls-cert; do
+            start "broker_$case" broker-ready broker "$spec" "$case"
+            run "$case" client relay:ro "$case"
+            docker stop --time=1 "$prefix-broker_$case" >/dev/null
+          done
+          run egress_negative client egress:ro egress-negative
+          run audit audit state:ro,effects:ro
+          echo "Offline production-shaped fake TLS staging complete. No DNS, internet, live material or score credit."
+          

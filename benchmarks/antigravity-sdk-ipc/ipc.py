@@ -68,6 +68,9 @@ def admit(raw):
         return plan if plan in EXPECTED and raw == EXPECTED[plan] and v == request(plan) else None
     except (ValueError, TypeError, RecursionError):
         return None
+def valid_session_id(sid):
+    return (isinstance(sid,str) and re.fullmatch(r"(?:0|[1-9][0-9]{0,19}|-[1-9][0-9]{0,18})",sid) is not None
+            and -(2**63)<=int(sid)<=2**64-1)
 def native_admit(raw):
     try:
         v=json.loads(raw,object_pairs_hook=unique)
@@ -77,7 +80,7 @@ def native_admit(raw):
         if v["plan_digest"]!=request(plan)["plan_digest"] or v["fixture_digest"]!=request(plan)["fixture_digest"]: return None
         b=v["wire"]
         if not isinstance(b,dict) or set(b)!={"contents","generationConfig","sessionId","systemInstruction","toolConfig"}: return None
-        if not isinstance(b["sessionId"],str) or not re.fullmatch(r"[0-9]{1,20}",b["sessionId"]): return None
+        if not valid_session_id(b["sessionId"]): return None
         if b["generationConfig"]!={"maxOutputTokens":128} or b["toolConfig"]!={"functionCallingConfig":{"mode":"NONE"}}: return None
         if b["systemInstruction"] != request(plan)["payload"]["systemInstruction"]: return None
         msg=b["contents"]
@@ -326,8 +329,51 @@ async def native_client(case):
         expected={"controller":"denied-controller","observer":"denied-observer","replay":"denied-replay"}[case]
         need(mock.receipts==[expected] and not result.strip(),"broker denial or inert native response not observed")
     print(json.dumps({"native_case":case,"exactly_one_request":True,"tools":0,"nested":False,"marker":False,"error_type":error,"broker_decision":mock.receipts[0] if mock.receipts[0].startswith("denied-") else "accepted","result_nonempty":bool(result.strip())},sort_keys=True))
+def session_envelope(sid):
+    now=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    plan="text"
+    body=request(plan)["payload"]
+    wire={**body,"sessionId":sid,"contents":[{"role":"user","parts":[{"text":
+        "<USER_REQUEST>\n"+PROMPT+"\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: "+now+".\n</ADDITIONAL_METADATA>"}]}]}
+    return canonical({"plan":plan,"model":MODEL,"route":ROUTE,"wire":wire,
+                      "plan_digest":request(plan)["plan_digest"],"fixture_digest":request(plan)["fixture_digest"]})
+VALID_SIDS=("0","1","-1",str(-(2**63)),str(2**63-1),str(2**63),str(2**64-1))
+INVALID_SIDS=(str(-(2**63)-1),str(2**64),"00","-0","-01","+1","1e3","1.0","１"," 1","1 ","",None,1,1.0,True,False)
+def session_tests(case):
+    need(os.statvfs("/relay").f_flag & os.ST_RDONLY,"relay mount writable")
+    relay="/relay/broker.sock"
+    if case=="sid-race":
+        # Positive native text already consumed the text plan before this test.
+        prepared=[session_envelope(sid) for sid in VALID_SIDS]
+        need(len(set(prepared))==len(prepared),"distinct native input bytes not observed")
+        resolved=[native_admit(raw) for raw in prepared]
+        need(resolved==["text"]*len(prepared),"bounded session domain failed")
+        need(len({sha(EXPECTED[plan]) for plan in resolved})==1,"session variation changed planned outbound")
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            result=list(pool.map(lambda raw:send(relay,raw),prepared))
+        need(result==["denied-replay"]*len(prepared),"distinct session ID obtained duplicate permit")
+        invalid=[session_envelope(sid) for sid in INVALID_SIDS]
+        current=json.loads(prepared[0])
+        invalid.extend([
+            canonical({**current,"unknown":True}),
+            canonical({**current,"wire":{**current["wire"],"unknown":True}}),
+            prepared[0][:-1]+b',"model":"gemini-4-hydrogen"}',
+            prepared[0].replace(b'"sessionId":"0"',b'"sessionId":"0","sessionId":"0"',1),
+            prepared[0].replace(b'"text":"<USER_REQUEST>',b'"text":"duplicate","text":"<USER_REQUEST>',1)
+        ])
+        for raw in invalid:
+            need(native_admit(raw) is None and send(relay,raw)=="denied-shape","invalid session or schema admitted")
+        print(json.dumps({"session_boundaries_accepted":len(prepared),"identical_outbound_digest":True,
+                          "concurrent_distinct_session_replays_denied":len(prepared),
+                          "invalid_session_or_schema_denied":len(invalid)},sort_keys=True))
+    elif case=="sid-restart":
+        raw=session_envelope("-2")
+        need(native_admit(raw)=="text" and send(relay,raw)=="denied-replay","new session ID after restart obtained permit")
+        print(json.dumps({"distinct_session_restart_replay_denied":1},sort_keys=True))
+    else: raise ProbeError("unknown session test")
 def client(case):
-    asyncio.run(native_client(case))
+    if case in ("sid-race","sid-restart"): session_tests(case)
+    else: asyncio.run(native_client(case))
 def control(name,mode):
     need(name in ("observer","controller"),"wrong lease")
     p=Path("/control")/name

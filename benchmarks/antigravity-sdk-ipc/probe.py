@@ -48,6 +48,9 @@ def boundary():
     need(importlib.metadata.version("google-antigravity") == "0.1.24", "wrong SDK")
     print("boundary: uid/nonroot, loopback only, read-only root, no capabilities, no new privileges, no known host paths or credential env")
 
+def valid_session_id(sid):
+    return (isinstance(sid,str) and re.fullmatch(r"(?:0|[1-9][0-9]{0,19}|-[1-9][0-9]{0,18})",sid) is not None
+            and -(2**63)<=int(sid)<=2**64-1)
 def diagnose(v):
     reasons=[]
     report={"session_shape":"absent","timestamp_shape":"absent"}
@@ -61,7 +64,7 @@ def diagnose(v):
         elif sid.isascii() and sid.isdecimal(): report["session_shape"]="decimal_other_length"
         else: report["session_shape"]="other_string"
     elif sid is not None: report["session_shape"]="other_type"
-    if report["session_shape"]!="unsigned_decimal_1_20": reasons.append("session_format")
+    if not valid_session_id(sid): reasons.append("session_format")
     if v.get("generationConfig")!={"maxOutputTokens":128}: reasons.append("generation_config")
     if v.get("toolConfig")!={"functionCallingConfig":{"mode":"NONE"}}: reasons.append("tool_config")
     if v.get("systemInstruction")!={"role":"user","parts":[{"text":"<System>\n"+SYSTEM+"\n</System>"}]}: reasons.append("system_instruction")

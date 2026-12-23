@@ -1,0 +1,148 @@
+name: Draft integrated SDK broker egress mock TLS
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions: {}
+jobs:
+  staging:
+    if: github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'draft/t04-egress-hardening-local'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Anonymous clone of exact public draft revision
+        shell: bash
+        env:
+          EXPECTED_REVISION: ${{ github.event.pull_request.head.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_CONFIG_NOSYSTEM: '1'
+        run: |
+          set -euo pipefail
+          git clone --depth=1 --no-tags --single-branch --branch draft/t04-egress-hardening-local -- https://github.com/MalikJPalamar/centaurion-meta-harness.git source
+          test "$(git -C source rev-parse HEAD)" = "$EXPECTED_REVISION"
+      - name: Execute isolated fictional owner, native SDK, broker, egress, TLS mock and audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          prefix="fixture-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          containers=()
+          volumes=()
+          cleanup() {
+            for c in "${containers[@]}"; do docker rm -f "$c" >/dev/null 2>&1 || true; done
+            for v in "${volumes[@]}"; do docker volume rm "$v" >/dev/null 2>&1 || true; done
+          }
+          trap cleanup EXIT
+          ctx=$(mktemp -d)
+          cp source/benchmarks/antigravity-relay-staging/{Dockerfile,stage.py,reviewed-ipc.py,requirements.lock,hardened.py,integrated.py,test_hardened.py} "$ctx/"
+          docker build --platform linux/amd64 --tag centaurion-relay-staging:1 "$ctx"
+          rm -rf "$ctx"
+          # Docker volume authority is role-specific. No host paths, published ports, or credentials.
+          create() {
+            local name=$1 role=$2 spec=$3
+            shift 3
+            local opts=() item n mode
+            if [[ -n "$spec" ]]; then
+              IFS=, read -ra items <<< "$spec"
+              for item in "${items[@]}"; do
+                n=${item%:*}; mode=${item#*:}
+                opt="type=volume,source=$prefix-$n,target=/$n"
+                [[ "$mode" == ro ]] && opt+=",readonly"
+                opts+=(--mount "$opt")
+              done
+            fi
+            docker create --name "$prefix-$name" --pull=never --network=none --read-only --user 65532:65532 \
+              --cap-drop=ALL --security-opt=no-new-privileges:true --pids-limit=64 \
+              --memory=1g --cpus=1 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777 \
+              "${opts[@]}" centaurion-relay-staging:1 "$role" "$@" >/dev/null
+            containers+=("$prefix-$name")
+            docker inspect "$prefix-$name" | python3 -c '
+          import json,sys
+          c=json.load(sys.stdin)[0]; h=c["HostConfig"]
+          prefix, spec=sys.argv[1:]
+          expected={("/"+x.split(":")[0],prefix+"-"+x.split(":")[0],x.endswith(":rw")) for x in spec.split(",") if x}
+          actual={(m["Destination"],m["Name"],m["RW"]) for m in c.get("Mounts",[]) if m["Type"]=="volume"}
+          assert actual == expected
+          assert all(m["Type"] in ("volume","tmpfs") for m in c.get("Mounts",[]))
+          assert all(m["Destination"]=="/tmp" for m in c.get("Mounts",[]) if m["Type"]=="tmpfs")
+          assert h["NetworkMode"]=="none" and h["ReadonlyRootfs"] and not h["Privileged"] and c["Config"]["User"]=="65532:65532"
+          assert not h.get("Binds") and not h.get("VolumesFrom") and not h.get("PortBindings") and not h.get("Devices") and not h.get("CapAdd")
+          assert "ALL" in h.get("CapDrop",[]) and "no-new-privileges:true" in h.get("SecurityOpt",[])
+          assert set(h.get("Tmpfs",{}))=={"/tmp"} and h["PidsLimit"]==64
+          assert not any(k.startswith(("GITHUB_","GH_","GOOGLE_","GEMINI_","OPENAI_","ANTHROPIC_","AWS_","AZURE_")) or (k.endswith(("_TOKEN","_KEY","_SECRET")) and k != "GPG_KEY") for k in (x.split("=",1)[0] for x in c["Config"]["Env"]))
+          print("isolation verified")
+          ' "$prefix" "$spec"
+          }
+          run() {
+            local name=$1
+            create "$@"
+            docker start -a "$prefix-$name"
+          }
+          start() {
+            local name=$1 expected=$2
+            shift 2
+            create "$name" "$@"
+            docker start "$prefix-$name" >/dev/null
+            for _ in {1..50}; do
+              if docker logs "$prefix-$name" 2>&1 | grep -Fxq "$expected"; then return; fi
+              sleep .2
+            done
+            echo "fixture daemon startup failed"
+            exit 1
+          }
+          base="$prefix"
+          cases=(native-json native-sse race egress-race bad-json bad-sse bad-tool bad-framing)
+          for role in controller observer; do
+            for point in reserved connected handshake before-write during-handshake after-write; do
+              cases+=("$role-$point")
+            done
+          done
+          for case in "${cases[@]}"; do
+            prefix="$base-$case"
+            case_start=${#containers[@]}
+            for n in relay egress state egress-state effects control tls trust certs plans gates; do
+              v="$prefix-$n"
+              docker volume create "$v" >/dev/null
+              volumes+=("$v")
+            done
+            run owner owner plans:rw "$case"
+            run provision initialize state:rw,egress-state:rw
+            run certs certs certs:rw,trust:rw
+            start ctl controller-ready heartbeat control:rw controller
+            start obs observer-ready heartbeat control:rw observer
+            start mock mock-ready mock tls:rw,certs:ro,effects:rw,plans:ro,gates:ro "$case"
+            start egress egress-ready egress egress:rw,egress-state:rw,tls:ro,trust:ro,plans:ro,control:ro,gates:ro "$case"
+            start broker broker-ready broker relay:rw,egress:ro,state:rw,plans:ro "$case"
+            if [[ "$case" == controller-* || "$case" == observer-* ]]; then
+              create client client relay:ro,plans:ro "$case"
+              docker start "$prefix-client" >/dev/null
+              target=egress
+              [[ "$case" == *-during-handshake ]] && target=mock
+              reached=false
+              for _ in {1..150}; do
+                if docker logs "$prefix-$target" 2>&1 | grep -Fxq "phase-reached $case"; then reached=true; break; fi
+                sleep .02
+              done
+              test "$reached" = true
+              victim=ctl
+              [[ "$case" == observer-* ]] && victim=obs
+              docker kill --signal=KILL "$prefix-$victim" >/dev/null
+              test "$(docker inspect -f '{{.State.Running}}' "$prefix-$victim")" = false
+              sleep 1.2
+              run release release gates:rw
+              status=$(timeout 15 docker wait "$prefix-client")
+              docker logs "$prefix-client"
+              docker logs "$prefix-egress"
+              test "$status" = 0
+              role=${case%%-*}
+              docker logs "$prefix-egress" | grep -Fq "\"${role}_healthy\": false"
+            elif [[ "$case" == egress-race ]]; then
+              run client client egress:ro,plans:ro "$case"
+            else
+              run client client relay:ro,plans:ro "$case"
+            fi
+            run replay replay egress:ro,plans:ro "$case"
+            run audit audit state:ro,egress-state:ro,effects:ro,plans:ro "$case"
+            for ((i=case_start;i<${#containers[@]};i++)); do docker rm -f "${containers[i]}" >/dev/null; done
+          done
+          echo "Integrated fake-only native SDK and 20 role cases complete; no provider or score credit."

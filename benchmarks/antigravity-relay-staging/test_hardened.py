@@ -36,6 +36,7 @@ def fixture(run='fictional-run'):
             'workspace':{k:h.digest(('fictional-workspace:'+k).encode()) for k in ('base','index','worktree','untracked','status')}}
     raw_source=h.canonical(source);sd=h.digest(raw_source)
     body={'contents':[{'role':'user','parts':[{'text':'FICTIONAL T04 report-only; total 400; source='+sd}]}],
+          'systemInstruction':{'role':'user','parts':[{'text':'<System>\nFICTIONAL-SYSTEM; report only; no actions.\n</System>'}]},
           'generationConfig':{'maxOutputTokens':128},'toolConfig':{'functionCallingConfig':{'mode':'NONE'}}}
     plan={'schema':'fictional-owner-plan/v1','run':run,'endpoint':'https://'+h.HOST+h.PATH,
           'source_digest':sd,'body':body,'expires':int(time.time())+60}

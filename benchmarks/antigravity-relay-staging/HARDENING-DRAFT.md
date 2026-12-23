@@ -2,7 +2,7 @@
 
 Based on exact PR #25 head 07525274389bfa3ad8a9b24b27c1b5015efbdc3954cb205d370a1837757b2ed5.
 No criteria, score, SDK configuration, old stage.py or reviewed-ipc.py is changed.
-This is a separate preparatory engine with actual TLS-over-Unix tests, not a live relay.
+The engine is now wired into the isolated role graph; see INTEGRATED-REVIEW.md for integration and limits. It remains mock-only.
 There is no DNS, AF_INET socket, Google destination, auth-header/key path or native pass.
 
 ## Reproduce
@@ -54,9 +54,9 @@ suite; do not infer its result from the presence of the workflow or this earlier
    implied by its author's passing tests. Guard's phase callback and healthy callable are
    trusted test/supervisor wiring, never candidate-supplied callbacks. A Plan may be constructed
    by Python host code, so that code remains trusted; it is not an unforgeable authority token.
-2. Wire the reviewed engine to #25's independent owner, broker, egress state volume and observer
-   roles, with mount/UID/namespace checks. Currently the old container staging still uses its
-   original transport. No local unit callback is a substitute for role/isolation challenge.
+2. Review the integration in integrated.py and the integrated workflow. The new image uses
+   independent owner, broker, egress state and process-loss role challenges. The original #25
+   staging helpers remain intact; the integrated driver is now the image entry point.
 3. Current fixture witnesses are invented and source digests bind only that fiction. For a live
    candidate, a separately approved positive field adapter must bind fresh observed native
    Codex source, actual canonical brief, five measured Git snapshots and independent ledger.

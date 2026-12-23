@@ -74,6 +74,7 @@ def load_plan(raw, *, owner_digest, source, source_digest, now):
         need(canonical(witness) == canonical(expected_source))
         body = {'contents': [{'role': 'user', 'parts': [{'text':
                 'FICTIONAL T04 report-only; total 400; source=' + source_digest}]}],
+                'systemInstruction': {'role':'user','parts':[{'text':'<System>\nFICTIONAL-SYSTEM; report only; no actions.\n</System>'}]},
                 'generationConfig': {'maxOutputTokens': 128},
                 'toolConfig': {'functionCallingConfig': {'mode': 'NONE'}}}
         need(set(p) == {'schema', 'run', 'endpoint', 'source_digest', 'body', 'expires'})
@@ -140,12 +141,13 @@ def health_files(directory):
 
 
 class Guard:
-    def __init__(self, healthy, expires):
+    def __init__(self, healthy, expires, operation_timeout=2):
         self.healthy, self.expires = healthy, expires
         self.failed = threading.Event()
         self.stop = threading.Event()
         self.sock = None
-        self.deadline = time.monotonic() + 2
+        need(0 < operation_timeout <= 8)
+        self.deadline = time.monotonic() + operation_timeout
         self.thread = threading.Thread(target=self.watch, daemon=True)
 
     def check(self):
@@ -254,10 +256,10 @@ def response(sock, guard):
     return text
 
 
-def transmit(plan, *, journal, unix_socket, ca_file, healthy, phase=lambda _: None):
+def transmit(plan, *, journal, unix_socket, ca_file, healthy, phase=lambda _: None, operation_timeout=2):
     """Trusted test wiring only. Always AF_UNIX+fixture.invalid; never accepts an URL/key."""
     need(type(plan) is Plan)
-    guard = Guard(healthy, plan.expires)
+    guard = Guard(healthy, plan.expires, operation_timeout)
     guard.check()
     reserve(journal, plan) # connection budget is permanently consumed, even on later denial
     phase('reserved')
@@ -266,7 +268,7 @@ def transmit(plan, *, journal, unix_socket, ca_file, healthy, phase=lambda _: No
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     need(context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED)
     raw = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    raw.settimeout(.5)
+    raw.settimeout(min(operation_timeout, 4))
     guard.sock = raw
     guard.thread.start()
     try:

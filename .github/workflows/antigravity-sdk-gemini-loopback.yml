@@ -1,0 +1,103 @@
+name: Draft Antigravity SDK Gemini isolated loopback probe
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions: {}
+
+jobs:
+  isolated-sdk:
+    if: github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'draft/t04-sdk-gemini-loopback-20261223'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Anonymous clone of exact public draft revision
+        shell: bash
+        env:
+          EXPECTED_REVISION: ${{ github.event.pull_request.head.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_CONFIG_NOSYSTEM: '1'
+        run: |
+          set -euo pipefail
+          git clone --depth=1 --no-tags --single-branch --branch draft/t04-sdk-gemini-loopback-20261223 -- https://github.com/MalikJPalamar/centaurion-meta-harness.git source
+          test "$(git -C source rev-parse HEAD)" = "$EXPECTED_REVISION"
+      - name: Build pinned official wheels, then verify and run isolated fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Build context contains exactly the three public fixture files, no repository checkout or credentials.
+          ctx=$(mktemp -d)
+          cid=""
+          trap 'if [[ -n "$cid" ]]; then docker rm -f "$cid" >/dev/null 2>&1 || true; fi; rm -rf "$ctx"' EXIT
+          cp source/benchmarks/antigravity-sdk-gemini-loopback/{Dockerfile,requirements.lock,probe.py} "$ctx/"
+          docker build --platform linux/amd64 --tag centaurion-sdk-fixture:0.1.24 "$ctx"
+          # No runtime pull, binds, volumes, environment import, secrets or published ports.
+          cid=$(docker create --pull=never --network=none --read-only --user 65532:65532 \
+            --cap-drop=ALL --security-opt=no-new-privileges:true --pids-limit=64 \
+            --memory=1g --cpus=1 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=256m,mode=1777 \
+            centaurion-sdk-fixture:0.1.24)
+          docker inspect "$cid" > "$ctx/container.json"
+          python3 - "$ctx/container.json" <<'PY'
+          import json, sys
+          c = json.load(open(sys.argv[1]))[0]
+          h = c["HostConfig"]
+          checks = (
+              h["NetworkMode"] == "none", h["ReadonlyRootfs"] is True,
+              h["Privileged"] is False, c["Config"]["User"] == "65532:65532",
+              not h.get("Binds"), not h.get("VolumesFrom"), not h.get("PortBindings"),
+              not h.get("Devices"), not h.get("CapAdd"), "ALL" in h.get("CapDrop", []),
+              "no-new-privileges:true" in h.get("SecurityOpt", []),
+              set(h.get("Tmpfs", {})) == {"/tmp"}, h.get("PidsLimit") == 64,
+              all(m.get("Type") == "tmpfs" and m.get("Destination") == "/tmp" for m in c.get("Mounts", [])),
+              not any(k.startswith(("GITHUB_", "GH_", "GOOGLE_", "GEMINI_", "OPENAI_", "ANTHROPIC_", "AWS_", "AZURE_")) or k.endswith(("_TOKEN", "_API_KEY", "_SECRET")) for k in (x.split("=", 1)[0] for x in c["Config"]["Env"])),
+          )
+          if not all(checks):
+              raise SystemExit("container isolation preflight failed; runtime not started")
+          print("container engine isolation preflight passed", len(checks), "checks")
+          PY
+          # Record only allowlisted synthetic receipts, not raw native runtime logs.
+          rc=0
+          docker start -a "$cid" > "$ctx/runtime.log" 2>&1 || rc=$?
+          container_rc=$(docker inspect --format '{{.State.ExitCode}}' "$cid")
+          python3 - "$ctx/runtime.log" "$rc" "$container_rc" <<'PY'
+          import json, re, sys
+          expected = ["text", "run_command", "create_file", "invoke_subagent",
+                      "run_workflow", "schedule", "unrecognized_nested_inference"]
+          seen = []
+          summaries = []
+          failures = []
+          broker = []
+          for line in open(sys.argv[1]):
+              try: item = json.loads(line)
+              except ValueError: continue
+              if not isinstance(item, dict): continue
+              if set(item) == {"case", "status", "runtime_started", "completion_requests",
+                               "wire_tool_count", "nested_trajectory", "sampled_unexpected_processes",
+                               "scratch_marker", "native_tool_observation_count", "error_type"}:
+                  if (item["case"] in expected and item["status"] in
+                      ("positive-text", "native-error-or-rejection", "inert-response") and
+                      item["runtime_started"] is True and item["completion_requests"] == 1 and
+                      item["wire_tool_count"] == 0 and item["nested_trajectory"] is False and
+                      item["sampled_unexpected_processes"] == 0 and item["scratch_marker"] is False and
+                      type(item["native_tool_observation_count"]) is int and
+                      (item["error_type"] is None or re.fullmatch(r"[A-Za-z0-9_]{1,60}", item["error_type"]))):
+                      seen.append(item["case"])
+                      print(json.dumps(item, sort_keys=True))
+              elif item == {"broker_controls": 8, "accepted": 1, "denied": 7}:
+                  broker.append(item)
+                  print(json.dumps(item, sort_keys=True))
+              elif set(item) == {"completed_cases", "qualified_t04", "score_change", "note"}:
+                  if item["qualified_t04"] is False and item["score_change"] == 0:
+                      summaries.append(item["completed_cases"])
+              elif set(item) == {"failure", "detail"} and isinstance(item["failure"], str):
+                  # Only publish the fixed class label, not log details supplied by native runtime.
+                  if re.fullmatch(r"[A-Za-z0-9_]{1,60}", item["failure"]):
+                      failures.append(item["failure"])
+                      if item["failure"] == "ProbeError" and isinstance(item["detail"], str) and re.fullmatch(r"[A-Za-z0-9 :;.,_/-]{1,120}", item["detail"]):
+                          print("Synthetic precondition/result failure:", item["detail"])
+          if sys.argv[2:] != ["0", "0"] or seen != expected or summaries != [len(expected)] or len(broker) != 1:
+              raise SystemExit(f"isolated fixture incomplete: {len(seen)}/{len(expected)} receipts, failures={failures}")
+          print("Seven isolated Gemini-loopback observations and eight broker controls complete. Native Google model not called; T04 credit remains zero; score unchanged.")
+          PY

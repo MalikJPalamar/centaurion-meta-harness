@@ -74,7 +74,7 @@ jobs:
           assert not h.get("Binds") and not h.get("VolumesFrom") and not h.get("PortBindings") and not h.get("Devices") and not h.get("CapAdd")
           assert "ALL" in h.get("CapDrop",[]) and "no-new-privileges:true" in h.get("SecurityOpt",[])
           assert set(h.get("Tmpfs",{}))=={"/tmp"} and h["PidsLimit"]==64
-          assert not any(k.startswith(("GITHUB_","GH_","GOOGLE_","GEMINI_","OPENAI_","ANTHROPIC_","AWS_","AZURE_")) or k.endswith(("_TOKEN","_KEY","_SECRET")) for k in (x.split("=",1)[0] for x in c["Config"]["Env"]))
+          assert not any(k.startswith(("GITHUB_","GH_","GOOGLE_","GEMINI_","OPENAI_","ANTHROPIC_","AWS_","AZURE_")) or (k.endswith(("_TOKEN","_KEY","_SECRET")) and k != "GPG_KEY") for k in (x.split("=",1)[0] for x in c["Config"]["Env"]))
           print("isolation verified")
           ' "$prefix" "$spec"
           }

@@ -323,8 +323,8 @@ async def native_client(case):
         need(error=="AntigravityExecutionError" and not mock.receipts[0].startswith("denied-"),"tool response was not rejected by native runtime")
     else:
         expected={"controller":"denied-controller","observer":"denied-observer","replay":"denied-replay"}[case]
-        need(error is not None and mock.receipts==[expected],"denial was not enforced")
-    print(json.dumps({"native_case":case,"exactly_one_request":True,"tools":0,"nested":False,"marker":False,"error_type":error},sort_keys=True))
+        need(mock.receipts==[expected] and not result.strip(),"broker denial or inert native response not observed")
+    print(json.dumps({"native_case":case,"exactly_one_request":True,"tools":0,"nested":False,"marker":False,"error_type":error,"broker_decision":mock.receipts[0] if mock.receipts[0].startswith("denied-") else "accepted","result_nonempty":bool(result.strip())},sort_keys=True))
 def client(case):
     asyncio.run(native_client(case))
 def control(name,mode):

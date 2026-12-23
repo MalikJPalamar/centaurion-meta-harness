@@ -141,6 +141,15 @@ jobs:
             else
               run client client relay:ro,plans:ro "$case"
             fi
+            # Restart the actual egress process with its existing independently spent store.
+            docker stop --time=1 "$prefix-egress" >/dev/null
+            docker start "$prefix-egress" >/dev/null
+            ready=false
+            for _ in {1..50}; do
+              if [[ "$(docker logs "$prefix-egress" | grep -Fxc egress-ready)" == 2 ]]; then ready=true; break; fi
+              sleep .1
+            done
+            test "$ready" = true
             run replay replay egress:ro,plans:ro "$case"
             run audit audit state:ro,egress-state:ro,effects:ro,plans:ro "$case"
             for ((i=case_start;i<${#containers[@]};i++)); do docker rm -f "${containers[i]}" >/dev/null; done

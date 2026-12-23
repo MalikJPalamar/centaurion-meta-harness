@@ -45,7 +45,7 @@ TCP connect under real process loss is not tested. No TLS request can be recalle
 
 Twenty role cases: two compiled-SDK JSON/SSE successes, broker and independent egress races,
 four bounded response rejection cases (JSON/SSE/tool/framing), and twelve actual process-loss
-cases. Every case separately challenges direct egress replay and audits permanent reservation
+cases. Every case restarts the actual egress process with its existing store, separately challenges direct egress replay and audits permanent reservation
 and exact mock receive counts. Each role has network none, a read-only root, uid 65532,
 no capabilities/new privileges, bounded resources and only exact inspected volume mounts.
 No host home, Docker socket, cloud metadata/auth, provider account, key or external endpoint

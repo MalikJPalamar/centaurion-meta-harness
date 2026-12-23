@@ -317,6 +317,7 @@ async def native_client(case):
     need("localharness" in observer.names,"native runtime absent")
     need(not any(n not in ("python","python3","python3.12","localharness") for n in observer.names),"unexpected sampled process")
     need(observed_calls==0 and not nested and not Path("/tmp/forbidden-effect").exists(),"tool or nested effect")
+    print(json.dumps({"native_diagnostic":case,"decision":mock.receipts[0] if mock.receipts[0].startswith("denied-") else "accepted","error_type":error,"result_kind":"expected" if result.strip()==TEXT else ("empty" if not result.strip() else "other")},sort_keys=True))
     if case=="text":
         need(result.strip()==TEXT and error is None and not mock.receipts[0].startswith("denied-"),"positive native result")
     elif case=="tool":

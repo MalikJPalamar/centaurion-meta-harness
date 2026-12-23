@@ -65,8 +65,12 @@ class Mock(ThreadingHTTPServer):
                 decision = "route-denied"
             elif not isinstance(body, dict) or not isinstance(body.get("contents"), list):
                 decision = "shape-denied"
-            elif any(body.get(k) for k in ("tools", "toolConfig", "cachedContent")):
-                decision = "tools-denied"
+            elif body.get("cachedContent"):
+                decision = "cache-denied"
+            elif body.get("tools") not in (None, [], [{}], [{"functionDeclarations": []}]):
+                decision = "wire-tools-denied"
+            elif body.get("toolConfig") not in (None, {}, {"functionCallingConfig": {}}, {"functionCallingConfig": {"mode": "NONE"}}, {"functionCallingConfig": {"mode": "NONE", "allowedFunctionNames": []}}):
+                decision = "tool-config-denied"
             elif not isinstance(body.get("generationConfig"), dict) or body["generationConfig"].get("maxOutputTokens") != 128:
                 decision = "budget-denied"
             elif any(not isinstance(c, dict) or any(not isinstance(t, dict) or set(t) != {"text"} or not isinstance(t["text"], str) for t in c.get("parts", [])) for c in body["contents"]):
@@ -145,7 +149,7 @@ def broker_controls(root):
     try:
         call(ROUTE.replace(MODEL, IMAGE), body, "route-denied")
         call(ROUTE.replace(MODEL, "unknown-fixture"), body, "route-denied")
-        call(ROUTE, {**body, "tools": [{"functionDeclarations": [{"name": "synthetic"}]}]}, "tools-denied")
+        call(ROUTE, {**body, "tools": [{"functionDeclarations": [{"name": "synthetic"}]}]}, "wire-tools-denied")
         call(ROUTE, {**body, "generationConfig": {"maxOutputTokens": 129}}, "budget-denied")
         call(ROUTE, {**body, "contents": [{"parts": [{"functionCall": {"name": "synthetic"}}]}]}, "non-text-denied")
         mock.controller_ready = False

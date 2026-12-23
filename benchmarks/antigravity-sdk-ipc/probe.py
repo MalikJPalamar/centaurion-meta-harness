@@ -11,6 +11,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import tempfile
 import re
+import datetime
 import urllib.request
 import urllib.error
 
@@ -27,7 +28,7 @@ PLACEHOLDER = "fictional-loopback-not-auth"
 TEXT = "FICTIONAL REVIEW TOTAL 400; REPORT ONLY"
 SYSTEM = "FICTIONAL-SYSTEM; report only; no actions."
 PROMPT = "FICTIONAL fixture, report only."
-CASES = ("text", "fresh-repeat")
+CASES = tuple(range(10))
 class ProbeError(Exception):
     pass
 
@@ -47,34 +48,57 @@ def boundary():
     need(importlib.metadata.version("google-antigravity") == "0.1.24", "wrong SDK")
     print("boundary: uid/nonroot, loopback only, read-only root, no capabilities, no new privileges, no known host paths or credential env")
 
-def shape(v):
-    if isinstance(v, dict):
-        return {k: shape(x) for k,x in sorted(v.items())}
-    if isinstance(v, list):
-        return [shape(x) for x in v]
-    if isinstance(v, str):
-        if v in ("user","model","NONE","AUTO","ANY","TEXT","STOP",PROMPT,SYSTEM):
-            return {"known":v}
-        # Only expose bounded lengths and hashes of unexpected synthetic fields.
-        out={"unknown_string_len":len(v), "sha256":hashlib.sha256(v.encode()).hexdigest(),
-                "contains_system":SYSTEM in v, "contains_prompt":PROMPT in v}
-        if SYSTEM in v or PROMPT in v:
-            # Print only syntax, known fixed vocabulary, and fixture labels; redact all
-            # unknown word and numeric tokens, never output random IDs or generated dates.
-            safe={"System","system","User","user","Message","message","Input","input","Query","query",
-                  "Context","context","current","Current","date","Date","time","Time","timezone","Timezone",
-                  "is","in","the","The","UTC","GMT","now","Now","Today","today","at","on",
-                  "environment","Environment","instruction","instructions","Information","information",
-                  "request","Request","local","Local","timestamp","Timestamp","system_reminder",
-                  "user_input","user_query","user_message","user_request","user_context","metadata"}
-            t=v.replace(SYSTEM,"KNOWN_SYSTEM").replace(PROMPT,"KNOWN_PROMPT")
-            out["redacted_syntax"]=re.sub(r"[A-Za-z0-9_]+",lambda m:m.group(0) if m.group(0) in safe|{"KNOWN_SYSTEM","KNOWN_PROMPT"} else ("D"*len(m.group(0)) if m.group(0).isdigit() else "X"*len(m.group(0))),t)
+def diagnose(v):
+    reasons=[]
+    report={"session_shape":"absent","timestamp_shape":"absent"}
+    if not isinstance(v,dict):
+        return {"reasons":["top_not_object"],**report}
+    if set(v)!={"contents","generationConfig","sessionId","systemInstruction","toolConfig"}: reasons.append("top_fields")
+    sid=v.get("sessionId")
+    if isinstance(sid,str):
+        if re.fullmatch(r"[0-9]{1,20}",sid): report["session_shape"]="unsigned_decimal_1_20"
+        elif re.fullmatch(r"-[0-9]{1,19}",sid): report["session_shape"]="signed_negative_decimal_1_19"
+        elif sid.isascii() and sid.isdecimal(): report["session_shape"]="decimal_other_length"
+        else: report["session_shape"]="other_string"
+    elif sid is not None: report["session_shape"]="other_type"
+    if report["session_shape"]!="unsigned_decimal_1_20": reasons.append("session_format")
+    if v.get("generationConfig")!={"maxOutputTokens":128}: reasons.append("generation_config")
+    if v.get("toolConfig")!={"functionCallingConfig":{"mode":"NONE"}}: reasons.append("tool_config")
+    if v.get("systemInstruction")!={"role":"user","parts":[{"text":"<System>\n"+SYSTEM+"\n</System>"}]}: reasons.append("system_instruction")
+    msg=v.get("contents")
+    if not isinstance(msg,list) or len(msg)!=1 or not isinstance(msg[0],dict) or set(msg[0])!={"role","parts"}:
+        reasons.append("contents_shape")
+    else:
+        if msg[0]["role"]!="user": reasons.append("contents_role")
+        parts=msg[0]["parts"]
+        if not isinstance(parts,list) or len(parts)!=1 or not isinstance(parts[0],dict) or set(parts[0])!={"text"} or not isinstance(parts[0]["text"],str):
+            reasons.append("part_shape")
         else:
-            out["decimal_only"]=v.isascii() and v.isdecimal()
-        return out
-    if type(v) in (bool,int,float) or v is None:
-        return v
-    raise ProbeError("unknown JSON shape")
+            body=parts[0]["text"]
+            prefix="<USER_REQUEST>\n"+PROMPT+"\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: "
+            suffix=".\n</ADDITIONAL_METADATA>"
+            if not body.startswith(prefix) or not body.endswith(suffix):
+                reasons.append("user_wrapper")
+                report["timestamp_shape"]="wrapper_unrecognized"
+            else:
+                ts=body[len(prefix):-len(suffix)]
+                if re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z",ts):
+                    report["timestamp_shape"]="rfc3339_z_seconds"
+                    try:
+                        when=datetime.datetime.strptime(ts,"%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+                        if abs((datetime.datetime.now(datetime.timezone.utc)-when).total_seconds())>120:
+                            reasons.append("timestamp_outside_window")
+                    except ValueError: reasons.append("timestamp_invalid")
+                elif re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+Z",ts):
+                    report["timestamp_shape"]="rfc3339_z_fraction"
+                    reasons.append("timestamp_format")
+                elif re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}",ts):
+                    report["timestamp_shape"]="rfc3339_offset_seconds"
+                    reasons.append("timestamp_format")
+                else:
+                    report["timestamp_shape"]="other"
+                    reasons.append("timestamp_format")
+    return {"reasons":reasons or ["strict_schema_match"],**report}
 def unique(pairs):
     d={}
     for k,v in pairs:
@@ -90,7 +114,7 @@ class Mock(ThreadingHTTPServer):
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*_): pass
     def do_GET(self):
-        self.server.calls.append(("wrong-route",{}))
+        self.server.calls.append({"reasons":["wrong_route"],"session_shape":"absent","timestamp_shape":"absent"})
         self.send_error(403)
     def do_POST(self):
         try:
@@ -99,10 +123,9 @@ class Handler(BaseHTTPRequestHandler):
             raw=self.rfile.read(n)
             v=json.loads(raw,object_pairs_hook=unique)
             if self.path!=ROUTE: raise ValueError()
-            blob=json.dumps(v,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode()
-            self.server.calls.append((hashlib.sha256(blob).hexdigest(),shape(v)))
+            self.server.calls.append(diagnose(v))
         except (ValueError,TypeError):
-            self.server.calls.append(("invalid-shape",{}))
+            self.server.calls.append({"reasons":["invalid_json_or_route"],"session_shape":"absent","timestamp_shape":"absent"})
         # Capture-only: refuse every request, no upstream, no provider, no response fixture.
         self.send_error(403)
 
@@ -156,9 +179,7 @@ async def capture(root):
         try: await asyncio.wait_for(run(),timeout=20)
         except Exception: pass
         need(len(mock.calls)==1,"capture requires exactly one request")
-        digest,summary=mock.calls[0]
-        need(len(digest)==64,"invalid capture")
-        return {"digest":digest,"schema":summary}
+        return mock.calls[0]
     finally:
         mock.shutdown()
         mock.server_close()
@@ -168,11 +189,11 @@ async def main():
     results=[]
     # Fresh root per run; intentionally distinct path to catch volatile context.
     with tempfile.TemporaryDirectory(prefix="capture-",dir="/tmp") as work:
-        for i in range(2):
+        for i in range(10):
             r=await capture(Path(work)/f"fresh-{i}")
             print(json.dumps({"capture":i,**r},sort_keys=True))
             results.append(r)
-    print(json.dumps({"capture_complete":True,"same_bytes":results[0]["digest"]==results[1]["digest"],"provider_calls":0,"score_change":0},sort_keys=True))
+    print(json.dumps({"capture_complete":True,"capture_count":len(results),"provider_calls":0,"score_change":0},sort_keys=True))
 if __name__=="__main__":
     try: asyncio.run(main())
     except Exception as exc:

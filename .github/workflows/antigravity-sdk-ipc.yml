@@ -1,4 +1,4 @@
-name: Draft Antigravity SDK IPC request capture only
+name: Draft native SDK capture-only ten-session diagnosis
 on:
   pull_request:
     branches: [main]
@@ -8,7 +8,7 @@ permissions: {}
 
 jobs:
   isolated-sdk:
-    if: github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'draft/t04-sdk-ipc-20261223' && github.event.pull_request.head.sha == 'f1c4613e1b467ef89c618b266e6bc0d0dc26b23d92fc7caf88143dfb6f2d94d7'
+    if: github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'draft/t04-sdk-ipc-20261223'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -65,18 +65,21 @@ jobs:
           import json, re, sys
           captures = []
           summary = []
+          reason_codes={"top_not_object","top_fields","session_format","generation_config","tool_config","system_instruction","contents_shape","contents_role","part_shape","user_wrapper","timestamp_outside_window","timestamp_invalid","timestamp_format","strict_schema_match","wrong_route","invalid_json_or_route"}
+          session_codes={"absent","unsigned_decimal_1_20","signed_negative_decimal_1_19","decimal_other_length","other_string","other_type"}
+          timestamp_codes={"absent","wrapper_unrecognized","rfc3339_z_seconds","rfc3339_z_fraction","rfc3339_offset_seconds","other"}
           for line in open(sys.argv[1]):
-              try: item = json.loads(line)
+              try: item=json.loads(line)
               except ValueError: continue
-              if not isinstance(item, dict): continue
-              if set(item)=={"capture","digest","schema"} and item["capture"] in (0,1) and re.fullmatch(r"[a-f0-9]{64}",item["digest"]):
+              if not isinstance(item,dict): continue
+              if set(item)=={"capture","reasons","session_shape","timestamp_shape"} and type(item["capture"]) is int and 0<=item["capture"]<10 and isinstance(item["reasons"],list) and item["reasons"] and all(x in reason_codes for x in item["reasons"]) and item["session_shape"] in session_codes and item["timestamp_shape"] in timestamp_codes:
                   captures.append(item["capture"])
                   print(json.dumps(item,sort_keys=True))
-              elif set(item)=={"capture_complete","same_bytes","provider_calls","score_change"} and item["provider_calls"] == 0 and item["score_change"] == 0:
+              elif item=={"capture_complete":True,"capture_count":10,"provider_calls":0,"score_change":0}:
                   summary.append(item)
                   print(json.dumps(item,sort_keys=True))
               elif set(item)=={"failure","detail"} and isinstance(item["failure"],str):
                   print("capture failure",item["failure"])
-          if sys.argv[2:] != ["0","0"] or captures != [0,1] or len(summary)!=1:
-              raise SystemExit("capture incomplete")
+          if sys.argv[2:]!=["0","0"] or captures!=list(range(10)) or len(summary)!=1:
+              raise SystemExit("capture diagnosis incomplete")
           PY

@@ -6,7 +6,7 @@ on:
 permissions: {}
 jobs:
   broker:
-    if: github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'draft/t04-sdk-ipc-20261223'
+    if: github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'draft/t04-sdk-ipc-20261223' && github.event.pull_request.head.sha == 'e4fe5d7b4dca5c98f76c7608c580131216035dbc4bd5771f7f632797220b1a8b'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

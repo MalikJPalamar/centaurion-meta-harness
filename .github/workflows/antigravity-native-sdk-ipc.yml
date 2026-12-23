@@ -101,6 +101,10 @@ jobs:
           start mock upstream-ready upstream upstream:rw,effects:rw
           start broker broker-ready broker relay:rw,upstream:ro,state:rw,control:ro
           run first client relay:ro text
+          run boundaries client relay:ro sid-race
+          docker stop "$prefix-broker" >/dev/null
+          start broker2 broker-ready broker relay:rw,upstream:ro,state:rw,control:ro
+          run boundaries_restart client relay:ro sid-restart
           run tool client relay:ro tool
           run replay client relay:ro replay
           run ctl3 control control:rw controller missing

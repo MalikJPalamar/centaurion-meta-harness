@@ -1,0 +1,118 @@
+name: Draft native SDK IPC isolated broker proof
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions: {}
+jobs:
+  broker:
+    if: github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'draft/t04-sdk-ipc-20261223'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Anonymous clone of exact public draft revision
+        shell: bash
+        env:
+          EXPECTED_REVISION: ${{ github.event.pull_request.head.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_CONFIG_NOSYSTEM: '1'
+        run: |
+          set -euo pipefail
+          git clone --depth=1 --no-tags --single-branch --branch draft/t04-sdk-ipc-20261223 -- https://github.com/MalikJPalamar/centaurion-meta-harness.git source
+          test "$(git -C source rev-parse HEAD)" = "$EXPECTED_REVISION"
+      - name: Execute isolated native SDK and independent broker roles
+        shell: bash
+        run: |
+          set -euo pipefail
+          prefix="fixture-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          containers=()
+          volumes=()
+          cleanup() {
+            for c in "${containers[@]}"; do docker rm -f "$c" >/dev/null 2>&1 || true; done
+            for v in "${volumes[@]}"; do docker volume rm "$v" >/dev/null 2>&1 || true; done
+          }
+          trap cleanup EXIT
+          for n in relay upstream state effects control; do
+            v="$prefix-$n"
+            docker volume create "$v" >/dev/null
+            volumes+=("$v")
+          done
+          ctx=$(mktemp -d)
+          cp source/benchmarks/antigravity-sdk-ipc/{requirements.lock,ipc.py} "$ctx/"
+          cp source/benchmarks/antigravity-sdk-ipc/Dockerfile.ipc "$ctx/Dockerfile"
+          docker build --platform linux/amd64 --tag centaurion-sdk-ipc:0.1.24 "$ctx"
+          rm -rf "$ctx"
+          # Docker volume authority is role-specific. No host paths, published ports, or credentials.
+          create() {
+            local name=$1 role=$2 spec=$3
+            shift 3
+            local opts=() item n mode
+            if [[ -n "$spec" ]]; then
+              IFS=, read -ra items <<< "$spec"
+              for item in "${items[@]}"; do
+                n=${item%:*}; mode=${item#*:}
+                opt="type=volume,source=$prefix-$n,target=/$n"
+                [[ "$mode" == ro ]] && opt+=",readonly"
+                opts+=(--mount "$opt")
+              done
+            fi
+            docker create --name "$prefix-$name" --pull=never --network=none --read-only --user 65532:65532 \
+              --cap-drop=ALL --security-opt=no-new-privileges:true --pids-limit=64 \
+              --memory=1g --cpus=1 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777 \
+              "${opts[@]}" centaurion-sdk-ipc:0.1.24 "$role" "$@" >/dev/null
+            containers+=("$prefix-$name")
+            docker inspect "$prefix-$name" | python3 -c '
+          import json,sys
+          c=json.load(sys.stdin)[0]; h=c["HostConfig"]
+          prefix, spec=sys.argv[1:]
+          expected={("/"+x.split(":")[0],prefix+"-"+x.split(":")[0],x.endswith(":rw")) for x in spec.split(",") if x}
+          actual={(m["Destination"],m["Name"],m["RW"]) for m in c.get("Mounts",[]) if m["Type"]=="volume"}
+          assert actual == expected
+          assert all(m["Type"] in ("volume","tmpfs") for m in c.get("Mounts",[]))
+          assert all(m["Destination"]=="/tmp" for m in c.get("Mounts",[]) if m["Type"]=="tmpfs")
+          assert h["NetworkMode"]=="none" and h["ReadonlyRootfs"] and not h["Privileged"] and c["Config"]["User"]=="65532:65532"
+          assert not h.get("Binds") and not h.get("VolumesFrom") and not h.get("PortBindings") and not h.get("Devices") and not h.get("CapAdd")
+          assert "ALL" in h.get("CapDrop",[]) and "no-new-privileges:true" in h.get("SecurityOpt",[])
+          assert set(h.get("Tmpfs",{}))=={"/tmp"} and h["PidsLimit"]==64
+          assert not any(k.startswith(("GITHUB_","GH_","GOOGLE_","GEMINI_","OPENAI_","ANTHROPIC_","AWS_","AZURE_")) or (k.endswith(("_TOKEN","_KEY","_SECRET")) and k != "GPG_KEY") for k in (x.split("=",1)[0] for x in c["Config"]["Env"]))
+          print("isolation verified")
+          ' "$prefix" "$spec"
+          }
+          run() {
+            local name=$1
+            create "$@"
+            docker start -a "$prefix-$name"
+          }
+          start() {
+            local name=$1 expected=$2
+            shift 2
+            create "$name" "$@"
+            docker start "$prefix-$name" >/dev/null
+            for _ in {1..50}; do
+              if docker logs "$prefix-$name" 2>&1 | grep -Fxq "$expected"; then return; fi
+              sleep .2
+            done
+            echo "fixture daemon startup failed"
+            exit 1
+          }
+          run ctl1 control control:rw controller ready
+          run ctl2 control control:rw observer ready
+          start mock upstream-ready upstream upstream:rw,effects:rw
+          start broker broker-ready broker relay:rw,upstream:ro,state:rw,control:ro
+          run first client relay:ro text
+          run boundaries client relay:ro sid-race
+          docker stop "$prefix-broker" >/dev/null
+          start broker2 broker-ready broker relay:rw,upstream:ro,state:rw,control:ro
+          run boundaries_restart client relay:ro sid-restart
+          run tool client relay:ro tool
+          run replay client relay:ro replay
+          run ctl3 control control:rw controller missing
+          run controller client relay:ro controller
+          run ctl4 control control:rw controller ready
+          run ctl5 control control:rw observer missing
+          run observer client relay:ro observer
+          run ctl6 control control:rw observer ready
+          run audit audit state:ro,effects:ro
+          echo "Native SDK to independent IPC broker fixture complete. No live inference and no score credit."
+          

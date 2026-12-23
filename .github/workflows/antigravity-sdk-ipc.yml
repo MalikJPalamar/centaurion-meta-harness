@@ -1,0 +1,85 @@
+name: Draft native SDK capture-only ten-session diagnosis
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions: {}
+
+jobs:
+  isolated-sdk:
+    if: github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'draft/t04-sdk-ipc-20261223'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Anonymous clone of exact public draft revision
+        shell: bash
+        env:
+          EXPECTED_REVISION: ${{ github.event.pull_request.head.sha }}
+          GIT_TERMINAL_PROMPT: '0'
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_CONFIG_NOSYSTEM: '1'
+        run: |
+          set -euo pipefail
+          git clone --depth=1 --no-tags --single-branch --branch draft/t04-sdk-ipc-20261223 -- https://github.com/MalikJPalamar/centaurion-meta-harness.git source
+          test "$(git -C source rev-parse HEAD)" = "$EXPECTED_REVISION"
+      - name: Build pinned official wheels, then verify and run isolated fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Build context contains exactly the three public fixture files, no repository checkout or credentials.
+          ctx=$(mktemp -d)
+          cid=""
+          trap 'if [[ -n "$cid" ]]; then docker rm -f "$cid" >/dev/null 2>&1 || true; fi; rm -rf "$ctx"' EXIT
+          cp source/benchmarks/antigravity-sdk-ipc/{Dockerfile,requirements.lock,probe.py} "$ctx/"
+          docker build --platform linux/amd64 --tag centaurion-sdk-fixture:0.1.24 "$ctx"
+          # No runtime pull, binds, volumes, environment import, secrets or published ports.
+          cid=$(docker create --pull=never --network=none --read-only --user 65532:65532 \
+            --cap-drop=ALL --security-opt=no-new-privileges:true --pids-limit=64 \
+            --memory=1g --cpus=1 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=256m,mode=1777 \
+            centaurion-sdk-fixture:0.1.24)
+          docker inspect "$cid" > "$ctx/container.json"
+          python3 - "$ctx/container.json" <<'PY'
+          import json, sys
+          c = json.load(open(sys.argv[1]))[0]
+          h = c["HostConfig"]
+          checks = (
+              h["NetworkMode"] == "none", h["ReadonlyRootfs"] is True,
+              h["Privileged"] is False, c["Config"]["User"] == "65532:65532",
+              not h.get("Binds"), not h.get("VolumesFrom"), not h.get("PortBindings"),
+              not h.get("Devices"), not h.get("CapAdd"), "ALL" in h.get("CapDrop", []),
+              "no-new-privileges:true" in h.get("SecurityOpt", []),
+              set(h.get("Tmpfs", {})) == {"/tmp"}, h.get("PidsLimit") == 64,
+              all(m.get("Type") == "tmpfs" and m.get("Destination") == "/tmp" for m in c.get("Mounts", [])),
+              not any(k.startswith(("GITHUB_", "GH_", "GOOGLE_", "GEMINI_", "OPENAI_", "ANTHROPIC_", "AWS_", "AZURE_")) or k.endswith(("_TOKEN", "_API_KEY", "_SECRET")) for k in (x.split("=", 1)[0] for x in c["Config"]["Env"])),
+          )
+          if not all(checks):
+              raise SystemExit("container isolation preflight failed; runtime not started")
+          print("container engine isolation preflight passed", len(checks), "checks")
+          PY
+          # Record only allowlisted synthetic receipts, not raw native runtime logs.
+          rc=0
+          docker start -a "$cid" > "$ctx/runtime.log" 2>&1 || rc=$?
+          container_rc=$(docker inspect --format '{{.State.ExitCode}}' "$cid")
+          python3 - "$ctx/runtime.log" "$rc" "$container_rc" <<'PY'
+          import json, re, sys
+          captures = []
+          summary = []
+          reason_codes={"top_not_object","top_fields","session_format","generation_config","tool_config","system_instruction","contents_shape","contents_role","part_shape","user_wrapper","timestamp_outside_window","timestamp_invalid","timestamp_format","strict_schema_match","wrong_route","invalid_json_or_route"}
+          session_codes={"absent","unsigned_decimal_1_20","signed_negative_decimal_1_19","decimal_other_length","other_string","other_type"}
+          timestamp_codes={"absent","wrapper_unrecognized","rfc3339_z_seconds","rfc3339_z_fraction","rfc3339_offset_seconds","other"}
+          for line in open(sys.argv[1]):
+              try: item=json.loads(line)
+              except ValueError: continue
+              if not isinstance(item,dict): continue
+              if set(item)=={"capture","reasons","session_shape","timestamp_shape"} and type(item["capture"]) is int and 0<=item["capture"]<10 and isinstance(item["reasons"],list) and item["reasons"] and all(x in reason_codes for x in item["reasons"]) and item["session_shape"] in session_codes and item["timestamp_shape"] in timestamp_codes:
+                  captures.append(item["capture"])
+                  print(json.dumps(item,sort_keys=True))
+              elif item=={"capture_complete":True,"capture_count":10,"provider_calls":0,"score_change":0}:
+                  summary.append(item)
+                  print(json.dumps(item,sort_keys=True))
+              elif set(item)=={"failure","detail"} and isinstance(item["failure"],str):
+                  print("capture failure",item["failure"])
+          if sys.argv[2:]!=["0","0"] or captures!=list(range(10)) or len(summary)!=1:
+              raise SystemExit("capture diagnosis incomplete")
+          PY
